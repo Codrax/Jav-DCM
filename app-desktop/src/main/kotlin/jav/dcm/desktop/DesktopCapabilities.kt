@@ -107,6 +107,10 @@ fun desktopCapabilities(): List<Capability> = listOf(
     object : Capability("launch", "Launch", "Start programs and open files with their default app") {
         override val actions = mapOf(
             "app" to act { a ->
+                // name: an installed app by its name ("Kate", "Waterfox"), never through a shell (the brain uses this).
+                // command: a shell command line, for clients that know exactly what they run.
+                val name = a.strOrNull("name")
+                if (name != null) return@act launchByName(name)
                 val command = a.str("command")
                 withContext(Dispatchers.IO) { ProcessBuilder(shell(command)).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
                 result("started" to command)
@@ -562,4 +566,51 @@ ConvertTo-Json -InputObject @(${'$'}out) -Compress
     return arr.map { e ->
         (e as JsonObject).mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.let { if (it.isString) it.content else it.content.toLongOrNull() } }
     }
+}
+
+// ---- launch.app {name} ------------------------------------------------------------------------------
+
+private class DesktopEntry(val id: String, val name: String, val file: File)
+
+/** Installed apps (Linux .desktop entries that show in menus), system and user, flatpak included. */
+private fun desktopEntries(): List<DesktopEntry> {
+    val home = System.getProperty("user.home")
+    val dirs = listOf("$home/.local/share/applications", "$home/.local/share/flatpak/exports/share/applications",
+        "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", "/usr/share/applications")
+    return dirs.map(::File).filter { it.isDirectory }.flatMap { d ->
+        d.walkTopDown().filter { it.isFile && it.name.endsWith(".desktop") }.mapNotNull { f ->
+            val lines = runCatching { f.readLines() }.getOrNull() ?: return@mapNotNull null
+            val main = lines.dropWhile { it.trim() != "[Desktop Entry]" }.drop(1).takeWhile { !it.startsWith("[") }
+            fun v(k: String) = main.firstOrNull { it.startsWith("$k=") }?.substringAfter('=')?.trim()
+            if (v("Type") != "Application" || v("NoDisplay") == "true" || v("Hidden") == "true" || v("Exec") == null) return@mapNotNull null
+            DesktopEntry(f.relativeTo(d).path.replace('/', '-').removeSuffix(".desktop"), v("Name") ?: return@mapNotNull null, f)
+        }.toList()
+    }.distinctBy { it.id }
+}
+
+private suspend fun launchByName(name: String): JsonObject {
+    val want = name.trim().lowercase()
+    if (want.isEmpty()) throw ActionException("no app name")
+    if (isWindows) {
+        // Only a plain program name: Start-Process resolves it (App Paths, PATH). No shell syntax gets through.
+        if (!Regex("[A-Za-z0-9 ._+-]{1,60}").matches(name)) throw ActionException("not an app name: $name")
+        powershell("Start-Process '${name.replace("'", "''")}'")
+        return result("started" to name)
+    }
+    val entries = withContext(Dispatchers.IO) { desktopEntries() }
+    val pick = entries.firstOrNull { it.name.lowercase() == want }
+        ?: entries.firstOrNull { it.id.lowercase().substringAfterLast('.') == want }
+        ?: entries.filter { it.name.lowercase().startsWith(want) }.minByOrNull { it.name.length }
+        ?: entries.filter { it.name.lowercase().contains(want) || it.id.lowercase().contains(want) }.minByOrNull { it.name.length }
+    if (pick != null) {
+        execOk("gio", "launch", pick.file.absolutePath)
+        return result("started" to pick.name, "app" to pick.id)
+    }
+    // Not in the menus: a single program name on the PATH, started directly (no shell).
+    if (Regex("[a-z0-9._+-]{1,40}").matches(want) && has(want)) {
+        withContext(Dispatchers.IO) { ProcessBuilder(want).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
+        return result("started" to want)
+    }
+    val close = entries.filter { e -> want.split(' ').any { it.length >= 3 && e.name.lowercase().contains(it.take(3)) } }.map { it.name }.distinct().take(5)
+    throw ActionException("no app called \"$name\" on this computer" + if (close.isNotEmpty()) " (similar: ${close.joinToString()})" else "")
 }

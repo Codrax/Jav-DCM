@@ -132,7 +132,9 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     result("apps" to apps.map { mapOf("label" to it.first, "package" to it.second) })
                 },
                 "app" to act { a ->
-                    val pkg = a.str("package")
+                    // package (exact), or name: matched against the installed apps' names ("WhatsApp", "Chrome").
+                    val pkg = a.strOrNull("package") ?: ctx.packageForName(a.strOrNull("name") ?: a.strOrNull("command")
+                        ?: throw ActionException("say which app: name or package"))
                     val intent = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: throw ActionException("no app $pkg (see launch.list)")
                     val comp = intent.component!!.flattenToShortString()
                     result("package" to pkg, *ctx.openActivity(intent, "-n ${shellQuote(comp)}", pkg).toList().toTypedArray())
@@ -315,4 +317,19 @@ fun androidCapabilities(ctx: Context): List<Capability> {
             )
         },
     )
+}
+
+/** An installed launcher app by its name: exact, then starts-with, then contains (label or package). */
+private suspend fun Context.packageForName(name: String): String = withContext(Dispatchers.IO) {
+    val want = name.trim().lowercase()
+    val pm = packageManager
+    val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }.distinctBy { it.second }
+    (apps.firstOrNull { it.first.lowercase() == want }
+        ?: apps.filter { it.first.lowercase().startsWith(want) }.minByOrNull { it.first.length }
+        ?: apps.filter { it.first.lowercase().contains(want) || it.second.lowercase().contains(want) }.minByOrNull { it.first.length })
+        ?.second
+        ?: throw ActionException("no app called \"$name\" on this phone" +
+            apps.filter { a -> want.length >= 3 && a.first.lowercase().contains(want.take(3)) }.map { it.first }.take(5)
+                .takeIf { it.isNotEmpty() }?.let { " (similar: ${it.joinToString()})" }.orEmpty())
 }
