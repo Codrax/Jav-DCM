@@ -56,6 +56,10 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   `Process.waitFor(timeout)`: ShizukuShell polls exitValue itself.
 - `launch.app {name}` is what the brain uses: name lookup only, no shell (the old `{command}` runs a shell line).
   Errors say what's there ("no app called … (similar: …)") so Jav can tell the owner.
+- `android-call.dial {to}` / `android-message.send {to}` take a contact's name or a number: names are looked
+  up in the contacts (mobile preferred); several matches → an error listing them. A name used to be dialled as
+  if it were a number ("Alex"), and reported ok.
+- Closing apps: `launch.close {name}` on Android (Shizuku `am force-stop`), `window.close {match}` on the PC.
 - App ID `com.codrutsoft.jav.dcm`, same for debug and release.
 - Ports: device listens on **7730**, dials the CAP on **7721**.
 

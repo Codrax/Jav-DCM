@@ -243,7 +243,7 @@ fun desktopCapabilities(): List<Capability> = listOf(
             "key" to act { a -> typeInput(text = null, keys = a.str("key"), delayMs = 12) },
         )
     },
-    object : Capability("window", "Windows", "List windows; focus, minimize, maximize, move/resize; move to a virtual desktop (KDE only)") {
+    object : Capability("window", "Windows", "List windows; focus, close, minimize, maximize, move/resize; move to a virtual desktop (KDE only)") {
         override fun unavailableReason() = when {
             isWindows -> null
             System.getenv("XDG_CURRENT_DESKTOP")?.contains("KDE", true) != true -> "only KDE Plasma and Windows for now"
@@ -261,6 +261,12 @@ fun desktopCapabilities(): List<Capability> = listOf(
                 kwin("var w = pick(); var d = workspace.desktops[A.desktop - 1]; if (!d) throw 'there are only ' + workspace.desktops.length + ' desktops'; " +
                     "w.desktops = [d]; if (A.follow) { workspace.currentDesktop = d; workspace.activeWindow = w; } result = info(w);", a)
             },
+            // Every window of the matching app, like clicking X (the app may still ask to save).
+            "close" to act { a -> if (isWindows) winWindow("close", a) else
+                kwin("var m = String(A.match || '').toLowerCase(); if (!m) throw 'give \"match\" (app or title text)'; " +
+                    "var hit = workspace.windowList().filter(function (w) { return w.normalWindow && (String(w.resourceClass).toLowerCase().indexOf(m) >= 0 || String(w.caption).toLowerCase().indexOf(m) >= 0); }); " +
+                    "if (!hit.length) throw 'no window matches \"' + A.match + '\"'; var names = hit.map(function (w) { return String(w.caption); }); " +
+                    "hit.forEach(function (w) { w.closeWindow(); }); result = {closed: names.length, windows: names};", a) },
             "minimize" to act { a -> if (isWindows) winWindow("minimize", a) else kwin("var w = pick(); w.minimized = A.on !== false; result = info(w);", a) },
             "maximize" to act { a -> if (isWindows) winWindow("maximize", a) else kwin("var w = pick(); w.setMaximize(A.on !== false, A.on !== false); result = info(w);", a) },
             "geometry" to act { a -> if (isWindows) winWindow("geometry", a) else

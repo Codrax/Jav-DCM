@@ -54,7 +54,7 @@ A device announces its **capabilities**: groups of actions the owner has enabled
 | `info` | `get` | OS, host, user, CPU, memory, battery | model, Android, battery, storage, LAN addresses, Shizuku state |
 | `notify` | `show {title?, text}` | notify-send / balloon | notification |
 | `browser` | `open {url}` | default browser | Shizuku `am start`, else directly with "display over other apps", else a tap-to-open notification |
-| `launch` | `app {name}` everywhere: an installed app by its name, matched against .desktop entries (Linux, `gio launch`), app names (Android), a plain program name (Windows `Start-Process`); never a shell. Also `app {command}` (desktop, shell) / `open {path}` (desktop), `list {query?}` / `app {package}` (Android) | | |
+| `launch` | `app {name}` everywhere: an installed app by its name, matched against .desktop entries (Linux, `gio launch`), app names (Android), a plain program name (Windows `Start-Process`); never a shell. Android `close {name}` (Shizuku: am force-stop). Also `app {command}` (desktop, shell) / `open {path}` (desktop), `list {query?}` / `app {package}` (Android) | | |
 | `clipboard` | `get`, `set {text}` | wl-copy/wl-paste or AWT | set; get needs Shizuku |
 | `media` | `key {key: play\|pause\|play_pause\|next\|previous\|stop}`, `volume {level?, change?, mute?}`, `info` → `{players:[{app,state,title,artist,album,positionMs,durationMs}], playing}` | playerctl (MPRIS), wpctl / media keys + Windows.Media.Control (untested) | AudioManager; `info` needs notification access (MediaListener) |
 | `torch` | `set {on}` | – | flashlight |
@@ -62,7 +62,7 @@ A device announces its **capabilities**: groups of actions the owner has enabled
 | `filesystem` | `list`, `stat`, `read {path, maxBytes?}`, `write {path, text\|base64, append?}`, `mkdir`, `delete {recursive?}` | home = `~` | needs All files access (Shizuku can grant it) |
 | `screenshot` | `take {maxWidth?}` → PNG base64 | spectacle/grim/gnome-screenshot (Wayland), AWT (X11/Windows) | Shizuku `screencap` |
 | `input` | `text {text, delayMs?}`, `key {key: "ctrl+s"}` (Android also `tap {x,y}`, `swipe`) | Linux: temporary /dev/uinput keyboard (bundled python3 helper, US key positions), else ydotool/wtype/xdotool; Windows: SendKeys. Types into the focused window | Shizuku |
-| `window` | `list`, `focus {match\|id}`, `desktop {match\|id, desktop, follow?}`, `minimize {…, on?}`, `maximize {…, on?}`, `geometry {…, x?, y?, width?, height?}` | KDE Plasma: KWin scripts over D-Bus (result read back from the journal). Windows: Win32 through a bundled PowerShell script; `desktop` is refused (no public API to move other apps' windows); `list` marks `otherDesktop` | – |
+| `window` | `close {match}` (every window of the app, like clicking X; KDE + Windows), and: `list`, `focus {match\|id}`, `desktop {match\|id, desktop, follow?}`, `minimize {…, on?}`, `maximize {…, on?}`, `geometry {…, x?, y?, width?, height?}` | KDE Plasma: KWin scripts over D-Bus (result read back from the journal). Windows: Win32 through a bundled PowerShell script; `desktop` is refused (no public API to move other apps' windows); `list` marks `otherDesktop` | – |
 | `lock` | `screen` | loginctl / LockWorkStation | Shizuku |
 | `poweroff`, `reboot` | `now` | systemctl / shutdown — **off by default** | Shizuku — **off by default** |
 | `services` **(admin)** | `list`, `status {name}`, `control {name, op: start\|stop\|restart\|enable\|disable}` | systemctl / sc — **off by default** | – |

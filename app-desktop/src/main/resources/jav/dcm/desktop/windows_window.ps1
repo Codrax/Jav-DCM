@@ -1,5 +1,5 @@
 # Jav DCM: window control on Windows (Win32 through Add-Type). Windows PowerShell 5.1 (C# 5) compatible.
-# stdin: {"op":"list|focus|minimize|maximize|geometry","args":{...}}  stdout: one JSON line {"ok":..,"data"|"error":..}
+# stdin: {"op":"list|focus|close|minimize|maximize|geometry","args":{...}}  stdout: one JSON line {"ok":..,"data"|"error":..}
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
@@ -23,6 +23,7 @@ public static class JavWin {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -104,6 +105,15 @@ try {
             $data = [ordered]@{ windows = $wins }
         }
         'focus' { $h = Pick $a; [JavWin]::Focus($h); Start-Sleep -Milliseconds 100; $data = Info $h }
+        'close' {
+            $m = ([string]$a.match).ToLower()
+            if (-not $m) { throw 'give "match" (app or title text)' }
+            $hit = @(foreach ($h in [JavWin]::TopLevel()) { $i = Info $h; if ($i.app.ToLower().Contains($m) -or $i.title.ToLower().Contains($m)) { $h } })
+            if (-not $hit.Count) { throw "no window matches `"$($a.match)`"" }
+            $names = @(foreach ($h in $hit) { (Info $h).title })
+            foreach ($h in $hit) { [void][JavWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }   # WM_CLOSE
+            $data = [ordered]@{ closed = $hit.Count; windows = $names }
+        }
         'minimize' { $h = Pick $a; [void][JavWin]::ShowWindow($h, $(if (On $a) { 6 } else { 9 })); $data = Info $h }
         'maximize' { $h = Pick $a; [void][JavWin]::ShowWindow($h, $(if (On $a) { 3 } else { 9 })); $data = Info $h }
         'geometry' {

@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
@@ -130,6 +131,13 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                             .distinctBy { it.second }.sortedBy { it.first.lowercase() }
                     }
                     result("apps" to apps.map { mapOf("label" to it.first, "package" to it.second) })
+                },
+                // Closing another app needs the shell user (am force-stop): Shizuku.
+                "close" to act { a ->
+                    val pkg = a.strOrNull("package") ?: ctx.packageForName(a.str("name"))
+                    if (!shizukuOn) throw ActionException("closing apps on the phone needs Shizuku (turn it on in Jav DCM)")
+                    shizuku("am force-stop ${shellQuote(pkg)}")
+                    result("closed" to pkg)
                 },
                 "app" to act { a ->
                     // package (exact), or name: matched against the installed apps' names ("WhatsApp", "Chrome").
@@ -281,11 +289,12 @@ fun androidCapabilities(ctx: Context): List<Capability> {
         object : AndroidCapability(ctx, "android-call", "Phone calls", "Place and end calls", enabledByDefault = false,
             permissions = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)) {
             override val actions = mapOf(
+                // to: a contact's name ("Alex") or a number. Names are looked up in the contacts.
                 "dial" to act { a ->
-                    val number = a.str("number")
+                    val (name, number) = ctx.resolveContact(a.strOrNull("to") ?: a.str("number"))
                     @Suppress("MissingPermission")
                     ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), null)
-                    result("calling" to number)
+                    result("calling" to name, "number" to number)
                 },
                 "end" to act { _ ->
                     @Suppress("MissingPermission", "DEPRECATION")
@@ -300,8 +309,9 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 "send" to act { a ->
                     val sms = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
                     val parts = sms.divideMessage(a.str("text"))
-                    sms.sendMultipartTextMessage(a.str("to"), null, parts, null, null)
-                    result("sent" to true, "parts" to parts.size)
+                    val (name, number) = ctx.resolveContact(a.str("to"))
+                    sms.sendMultipartTextMessage(number, null, parts, null, null)
+                    result("sent" to true, "to" to name, "number" to number, "parts" to parts.size)
                 },
                 "list" to act { a ->
                     val rows = mutableListOf<Map<String, Any?>>()
@@ -332,4 +342,26 @@ private suspend fun Context.packageForName(name: String): String = withContext(D
         ?: throw ActionException("no app called \"$name\" on this phone" +
             apps.filter { a -> want.length >= 3 && a.first.lowercase().contains(want.take(3)) }.map { it.first }.take(5)
                 .takeIf { it.isNotEmpty() }?.let { " (similar: ${it.joinToString()})" }.orEmpty())
+}
+
+/** A phone number, or a contact's name looked up in the contacts (mobile number preferred). Returns (name, number). */
+private suspend fun Context.resolveContact(who: String): Pair<String, String> = withContext(Dispatchers.IO) {
+    val w = who.trim()
+    if (w.count { it.isDigit() } >= 3 && w.all { it.isDigit() || it in "+-() .#*" }) return@withContext w to w
+    if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
+        throw ActionException("can't look up \"$w\": contacts access is off (turn on Contacts in Jav DCM)")
+    val P = ContactsContract.CommonDataKinds.Phone::class.java
+    val rows = mutableListOf<Triple<String, String, Int>>()
+    contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.TYPE),
+        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$w%"), null,
+    )?.use { c -> while (c.moveToNext()) rows += Triple(c.getString(0) ?: "", c.getString(1) ?: "", c.getInt(2)) }
+    if (rows.isEmpty()) throw ActionException("no contact called \"$w\"")
+    val exact = rows.filter { it.first.equals(w, ignoreCase = true) }
+        .ifEmpty { rows.filter { it.first.split(' ').any { part -> part.equals(w, ignoreCase = true) } } }
+    val pool = exact.ifEmpty { rows }
+    val names = pool.map { it.first }.distinct()
+    if (names.size > 1) throw ActionException("several contacts match \"$w\": ${names.take(6).joinToString()}. Which one?")
+    val pick = pool.firstOrNull { it.third == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE } ?: pool.first()
+    pick.first to pick.second
 }
