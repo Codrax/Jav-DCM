@@ -53,6 +53,9 @@ data class LinkState(
  * Device control module. Keeps one authenticated link to the proxy, whoever dialed, and runs the proxy's
  * requests through the enabled capabilities.
  */
+/** The proxy's old separate device port (raw TLS). Any other proxy port is its HTTPS port, reached by WebSocket. */
+const val LEGACY_DEVICE_PORT = 7721
+
 class DcmEngine(
     initialConfig: DcmConfig,
     val identity: TlsIdentity,
@@ -180,8 +183,14 @@ class DcmEngine(
         while (scope.isActive) {
             if (current?.isOpen == true) { delay(5_000); continue }
             try {
-                val (sock, fp) = withContext(Dispatchers.IO) { identity.connect(host, port) }
-                adopt(Link.handshake(sock, fp, local(), dialedByDevice = true))
+                // The proxy's HTTPS port (7720): a WebSocket at /device. 7721: the old separate TLS device port.
+                if (port == LEGACY_DEVICE_PORT) {
+                    val (sock, fp) = withContext(Dispatchers.IO) { identity.connect(host, port) }
+                    adopt(Link.handshake(sock, fp, local(), dialedByDevice = true))
+                } else {
+                    val (ch, fp) = jav.link.WebSocketDial.connect(host, port)
+                    adopt(Link.handshake(ch, fp, local(), dialedByDevice = true))
+                }
                 backoff = 2_000L
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {

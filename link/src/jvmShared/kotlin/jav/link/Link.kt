@@ -9,10 +9,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
-import java.io.BufferedReader
-import java.io.BufferedWriter
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -37,9 +33,7 @@ sealed interface LocalSide {
  * After [handshake], call [start]; then the proxy sends requests with [request] and the device answers them.
  */
 class Link private constructor(
-    private val socket: SSLSocket,
-    private val reader: BufferedReader,
-    private val writer: BufferedWriter,
+    private val channel: FrameChannel,
     /** The other side's hello (device: uuid, name, platform, caps; proxy: its id). */
     val peer: Frame,
     /** True if the device opened the TCP connection (device → proxy), false if the proxy dialed the device. */
@@ -68,7 +62,7 @@ class Link private constructor(
         scope.launch(Dispatchers.IO) {
             try {
                 while (isActive && !closed.get()) {
-                    val line = reader.readLine() ?: break
+                    val line = channel.receive() ?: break
                     lastReceived = System.currentTimeMillis()
                     val f = try { LinkJson.decodeFromString(Frame.serializer(), line) } catch (e: Exception) { continue }
                     when (f.t) {
@@ -94,7 +88,7 @@ class Link private constructor(
             while (isActive && !closed.get()) {
                 delay(PING_MS)
                 if (System.currentTimeMillis() - lastReceived > DEAD_MS) { close("no reply for ${DEAD_MS / 1000} s"); break }
-                runCatching { withContext(Dispatchers.IO) { send(Frame("ping")) } }
+                runCatching { send(Frame("ping")) }
             }
         }
     }
@@ -106,7 +100,7 @@ class Link private constructor(
         val d = CompletableDeferred<Frame>()
         pending[id] = d
         try {
-            withContext(Dispatchers.IO) { send(Frame("req", id = id, action = action, args = args)) }
+            send(Frame("req", id = id, action = action, args = args))
             return try {
                 withTimeout(timeoutMs) { d.await() }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -118,22 +112,18 @@ class Link private constructor(
     }
 
     /** Device side: an unsolicited message for the proxy. */
-    suspend fun event(name: String, data: JsonObject) = withContext(Dispatchers.IO) { send(Frame("event", action = name, data = data)) }
+    suspend fun event(name: String, data: JsonObject) = send(Frame("event", action = name, data = data))
 
     fun close(reason: String) {
         if (!closed.compareAndSet(false, true)) return
         closeReason = reason
-        runCatching { socket.close() }
+        channel.close()
         pending.values.forEach { it.completeExceptionally(LinkException("link closed: $reason")) }
         pending.clear()
         onClosed(this, reason)
     }
 
-    private fun send(f: Frame) = synchronized(writer) {
-        writer.write(LinkJson.encodeToString(Frame.serializer(), f))
-        writer.write("\n")
-        writer.flush()
-    }
+    private suspend fun send(f: Frame) = channel.send(LinkJson.encodeToString(Frame.serializer(), f))
 
     override fun toString() = "Link(${peer.role} ${peer.uuid} @ $remoteAddress, ${if (dialedByDevice) "device dialed" else "proxy dialed"})"
 
@@ -148,24 +138,26 @@ class Link private constructor(
          */
         suspend fun handshake(
             socket: SSLSocket, serverFingerprint: String, local: LocalSide, dialedByDevice: Boolean, timeoutMs: Int = 10_000,
+        ): Link = handshake(SocketFrameChannel(socket), serverFingerprint, local, dialedByDevice, timeoutMs)
+
+        /** The same over any [FrameChannel] (a WebSocket on the proxy's HTTPS port). */
+        suspend fun handshake(
+            channel: FrameChannel, serverFingerprint: String, local: LocalSide, dialedByDevice: Boolean, timeoutMs: Int = 10_000,
         ): Link = withContext(Dispatchers.IO) {
-            val remote = socket.remoteSocketAddress.toString().removePrefix("/")
-            val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
-            val writer = BufferedWriter(OutputStreamWriter(socket.outputStream, Charsets.UTF_8))
-            fun send(f: Frame) { writer.write(LinkJson.encodeToString(Frame.serializer(), f)); writer.write("\n"); writer.flush() }
-            fun read(expect: String): Frame {
-                val line = reader.readLine() ?: throw LinkException("connection closed during handshake")
+            val remote = channel.remoteAddress
+            suspend fun send(f: Frame) = channel.send(LinkJson.encodeToString(Frame.serializer(), f))
+            suspend fun read(expect: String): Frame {
+                val line = channel.receive(timeoutMs.toLong()) ?: throw LinkException("connection closed during handshake")
                 val f = LinkJson.decodeFromString(Frame.serializer(), line)
                 if (f.t == "error") throw LinkException("peer refused: ${f.error}")
                 if (f.t != expect) throw LinkException("expected $expect, got ${f.t}")
                 return f
             }
-            fun fail(msg: String): Nothing {
+            suspend fun fail(msg: String): Nothing {
                 runCatching { send(Frame("error", error = msg)) }
                 throw LinkException(msg)
             }
             try {
-                socket.soTimeout = timeoutMs
                 val myNonce = Auth.newNonce()
                 val myRole = if (local is LocalSide.Device) Roles.DEVICE else Roles.PROXY
                 send(when (local) {
@@ -195,10 +187,9 @@ class Link private constructor(
                 if (auth.mac == null || !Auth.equal(auth.mac, expected)) fail("authentication failed (wrong key, or someone in the middle)")
                 send(Frame("ready"))
                 read("ready")
-                socket.soTimeout = 0
-                Link(socket, reader, writer, peer, dialedByDevice, remote)
+                Link(channel, peer, dialedByDevice, remote)
             } catch (e: Exception) {
-                runCatching { socket.close() }
+                channel.close()
                 throw e as? LinkException ?: LinkException(e.message ?: e::class.simpleName ?: "handshake failed")
             }
         }

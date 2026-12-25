@@ -29,6 +29,11 @@ class TlsIdentity private constructor(private val keyStore: KeyStore, private va
     val certificate: X509Certificate = keyStore.getCertificate(ALIAS) as X509Certificate
     val fingerprint: String = fingerprint(certificate)
 
+    /** For an HTTPS server with this identity (the proxy's client + device port): key store, alias, password. */
+    val serverKeyStore: KeyStore get() = keyStore
+    val serverKeyAlias: String get() = ALIAS
+    val serverKeyPassword: CharArray get() = password.copyOf()
+
     val sslContext: SSLContext by lazy {
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         kmf.init(keyStore, password)

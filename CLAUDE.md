@@ -61,7 +61,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   if it were a number ("Alex"), and reported ok.
 - Closing apps: `launch.close {name}` on Android (Shizuku `am force-stop`), `window.close {match}` on the PC.
 - App ID `com.codrutsoft.jav.dcm`, same for debug and release.
-- Ports: device listens on **7730**, dials the CAP on **7721**.
+- Ports: device listens on **7730**; dials the CAP's HTTPS port **7720** (WebSocket `/device`, `WebSocketDial`),
+  or its old raw-TLS device port 7721 when `proxy_port=7721`. Link runs over a `FrameChannel` (socket or WebSocket).
 
 - Desktop input on Wayland: no portal or tool needed if the user can write /dev/uinput (systemd uaccess ACL
   on desktop sessions). `uinput_keyboard.py` (resource, stdlib only) makes a keyboard, types, removes it.

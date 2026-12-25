@@ -13,7 +13,8 @@ data class DcmConfig(
     val name: String,
     /** Dial the proxy here (device → proxy). Empty = only wait for the proxy to connect. */
     val proxyHost: String = "",
-    val proxyPort: Int = 7721,
+    /** The proxy's HTTPS port (7720, WebSocket /device). 7721 = its old separate TLS device port. */
+    val proxyPort: Int = 7720,
     /** Listen for the proxy (proxy → device). 0 = don't listen. */
     val listenHost: String = "0.0.0.0",
     val listenPort: Int = 7730,
@@ -63,7 +64,7 @@ object DcmConfigFile {
             key = d["key"]?.takeIf { it.length >= 16 } ?: Auth.newKey().also { created = true },
             name = d["name"]?.ifBlank { null } ?: defaultName,
             proxyHost = d["proxy_host"].orEmpty(),
-            proxyPort = d["proxy_port"]?.toIntOrNull() ?: 7721,
+            proxyPort = d["proxy_port"]?.toIntOrNull() ?: 7720,
             listenHost = d["listen_host"]?.ifBlank { null } ?: "0.0.0.0",
             listenPort = d["listen_port"]?.toIntOrNull() ?: 7730,
             capabilities = ini["capabilities"].orEmpty().mapValues { (_, v) -> v.lowercase() in setOf("true", "yes", "on", "1") },

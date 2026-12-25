@@ -25,11 +25,11 @@ kotlin {
         // one folder compiled into both targets.
         jvmMain {
             kotlin.srcDir("src/jvmShared/kotlin")
-            dependencies { implementation(libs.bouncycastle.pkix) }
+            dependencies { implementation(libs.bouncycastle.pkix); implementation(libs.ktor.client.cio); implementation(libs.ktor.client.websockets) }
         }
         getByName("androidMain") {
             kotlin.srcDir("src/jvmShared/kotlin")
-            dependencies { implementation(libs.bouncycastle.pkix) }
+            dependencies { implementation(libs.bouncycastle.pkix); implementation(libs.ktor.client.cio); implementation(libs.ktor.client.websockets) }
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))

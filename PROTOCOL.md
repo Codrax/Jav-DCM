@@ -87,3 +87,10 @@ elevated.
 
 Every action the proxy runs is logged on the device. Desktop: `dcm-actions.log`, with arguments only,
 never results. Android: the ongoing notification names the last action, and the debug UI lists them.
+
+## Transports
+The link (hello → auth → ready, then newline-free JSON frames) runs over either:
+- **WebSocket on the proxy's HTTPS port** (default): the device dials `wss://<proxy>:7720/device`; one text message per
+  frame. The proxy's certificate fingerprint (captured by the device) goes into the auth MAC as on TLS.
+- **Raw TLS**, one frame per line: the proxy dialing a device's listen port (7730), or a device dialing the proxy's
+  old separate device port 7721 (`proxy_port=7721`; the proxy listens there only while `device_port` is set).

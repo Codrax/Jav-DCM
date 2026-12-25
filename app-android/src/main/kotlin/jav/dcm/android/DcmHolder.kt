@@ -58,7 +58,7 @@ object DcmHolder {
         return DcmConfig(
             uuid = uuid, key = key,
             name = p.getString("name", null) ?: "${Build.MANUFACTURER} ${Build.MODEL}",
-            proxyHost = p.getString("proxyHost", "")!!, proxyPort = p.getInt("proxyPort", 7721),
+            proxyHost = p.getString("proxyHost", "")!!, proxyPort = p.getInt("proxyPort", 7720),
             listenHost = "0.0.0.0", listenPort = p.getInt("listenPort", 7730),
             capabilities = caps,
         )
