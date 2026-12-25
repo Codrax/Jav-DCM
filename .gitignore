@@ -1,0 +1,12 @@
+.gradle/
+build/
+.kotlin/
+.idea/
+*.iml
+local.properties
+.DS_Store
+captures/
+# Local identity, keys and TLS certificate (never commit)
+dcm.conf
+*.p12
+dcm-actions.log

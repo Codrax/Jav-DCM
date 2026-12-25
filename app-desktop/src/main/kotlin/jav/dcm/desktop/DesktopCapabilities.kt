@@ -1,0 +1,271 @@
+package jav.dcm.desktop
+
+import jav.dcm.ActionException
+import jav.dcm.act
+import jav.dcm.Capability
+import jav.dcm.FilesystemCapability
+import jav.dcm.b64
+import jav.dcm.boolOr
+import jav.dcm.intOr
+import jav.dcm.longOr
+import jav.dcm.result
+import jav.dcm.str
+import jav.dcm.strOrNull
+import jav.dcm.unb64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.awt.Desktop
+import java.awt.GraphicsEnvironment
+import java.awt.Rectangle
+import java.awt.Robot
+import java.awt.Toolkit
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.lang.management.ManagementFactory
+import java.net.InetAddress
+import java.net.URI
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
+
+val isWindows = System.getProperty("os.name").lowercase().contains("win")
+private val isWayland = !isWindows && System.getenv("WAYLAND_DISPLAY") != null
+
+fun has(cmd: String): Boolean = !isWindows && System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, cmd).canExecute() }
+
+data class ExecResult(val exit: Int, val stdout: String, val stderr: String, val timedOut: Boolean)
+
+/** Runs a process and collects its output (capped at [maxOut] chars each). */
+suspend fun exec(cmd: List<String>, timeoutMs: Long = 30_000, cwd: File? = null, stdin: ByteArray? = null, maxOut: Int = 1_000_000): ExecResult =
+    withContext(Dispatchers.IO) {
+        val p = ProcessBuilder(cmd).apply { if (cwd != null) directory(cwd) }.start()
+        if (stdin != null) p.outputStream.use { it.write(stdin) } else p.outputStream.close()
+        val out = StringBuilder(); val err = StringBuilder()
+        val tOut = Thread { p.inputStream.bufferedReader().use { r -> r.forEachLine { if (out.length < maxOut) out.appendLine(it) } } }.apply { start() }
+        val tErr = Thread { p.errorStream.bufferedReader().use { r -> r.forEachLine { if (err.length < maxOut) err.appendLine(it) } } }.apply { start() }
+        val done = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!done) p.destroyForcibly()
+        tOut.join(1_000); tErr.join(1_000)
+        ExecResult(if (done) p.exitValue() else -1, out.toString(), err.toString(), !done)
+    }
+
+private suspend fun execOk(vararg cmd: String) {
+    val r = exec(cmd.toList(), 15_000)
+    if (r.exit != 0) throw ActionException("${cmd.first()} failed (${r.exit}): ${r.stderr.trim().ifEmpty { r.stdout.trim() }.take(300)}")
+}
+
+private fun shell(command: String) = if (isWindows) listOf("cmd", "/c", command) else listOf("/bin/sh", "-c", command)
+
+private suspend fun powershell(script: String) = execOk("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+
+private fun path(p: String): File = File(if (p == "~" || p.startsWith("~/")) System.getProperty("user.home") + p.drop(1) else p)
+
+/** Capabilities of a Linux or Windows PC. They act as the logged-in user. */
+fun desktopCapabilities(): List<Capability> = listOf(
+    object : Capability("info", "Device info", "OS, host, user, CPU, memory, battery") {
+        override val actions = mapOf("get" to act { _ ->
+            val os = ManagementFactory.getOperatingSystemMXBean() as? com.sun.management.OperatingSystemMXBean
+            val battery = if (isWindows) null else File("/sys/class/power_supply").listFiles()
+                ?.firstOrNull { it.name.startsWith("BAT") }?.let { File(it, "capacity").readText().trim().toIntOrNull() }
+            result(
+                "os" to "${System.getProperty("os.name")} ${System.getProperty("os.version")}", "arch" to System.getProperty("os.arch"),
+                "host" to runCatching { InetAddress.getLocalHost().hostName }.getOrNull(), "user" to System.getProperty("user.name"),
+                "cpus" to Runtime.getRuntime().availableProcessors(), "cpuLoad" to os?.cpuLoad,
+                "memoryTotal" to os?.totalMemorySize, "memoryFree" to os?.freeMemorySize, "battery" to battery,
+                "uptimeSeconds" to if (isWindows) null else File("/proc/uptime").readText().substringBefore(' ').toDouble().toLong(),
+                "desktop" to (System.getenv("XDG_CURRENT_DESKTOP") ?: if (isWindows) "windows" else null),
+            )
+        })
+    },
+    object : Capability("notify", "Notifications", "Show a notification on this device") {
+        override fun unavailableReason() = if (!isWindows && !has("notify-send")) "notify-send not installed" else null
+        override val actions = mapOf("show" to act { a ->
+            val title = a.strOrNull("title") ?: "Jav"; val text = a.str("text")
+            if (isWindows) {
+                val esc = { s: String -> s.replace("'", "''") }
+                powershell("Add-Type -AssemblyName System.Windows.Forms; \$n=New-Object System.Windows.Forms.NotifyIcon; " +
+                    "\$n.Icon=[System.Drawing.SystemIcons]::Information; \$n.Visible=\$true; " +
+                    "\$n.ShowBalloonTip(5000,'${esc(title)}','${esc(text)}',[System.Windows.Forms.ToolTipIcon]::Info); Start-Sleep 6; \$n.Dispose()")
+            } else execOk("notify-send", "-a", "Jav", title, text)
+            result("shown" to true)
+        })
+    },
+    object : Capability("browser", "Browser", "Open a web page in the default browser") {
+        override val actions = mapOf("open" to act { a ->
+            val url = a.str("url")
+            if (!url.startsWith("http://") && !url.startsWith("https://")) throw ActionException("only http(s) URLs")
+            open(url)
+            result("opened" to url)
+        })
+    },
+    object : Capability("launch", "Launch", "Start programs and open files with their default app") {
+        override val actions = mapOf(
+            "app" to act { a ->
+                val command = a.str("command")
+                withContext(Dispatchers.IO) { ProcessBuilder(shell(command)).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
+                result("started" to command)
+            },
+            "open" to act { a ->
+                val f = path(a.str("path"))
+                if (!f.exists()) throw ActionException("no such file: $f")
+                open(f.absolutePath)
+                result("opened" to f.absolutePath)
+            },
+        )
+    },
+    object : Capability("clipboard", "Clipboard", "Read and set the clipboard") {
+        override val actions = mapOf(
+            "get" to act { _ ->
+                val text = if (isWayland && has("wl-paste")) exec(listOf("wl-paste", "--no-newline"), 5_000).stdout
+                           else withContext(Dispatchers.IO) { Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as String }
+                result("text" to text)
+            },
+            "set" to act { a ->
+                val text = a.str("text")
+                if (isWayland && has("wl-copy")) {
+                    // wl-copy stays alive to serve the selection: start it detached.
+                    withContext(Dispatchers.IO) { ProcessBuilder("wl-copy").start().apply { outputStream.use { it.write(text.toByteArray()) } } }
+                } else withContext(Dispatchers.IO) { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
+                result("set" to true)
+            },
+        )
+    },
+    object : Capability("media", "Media & volume", "Play/pause/next/previous and the system volume") {
+        override fun unavailableReason() = if (!isWindows && !has("playerctl") && !has("wpctl")) "needs playerctl / wpctl" else null
+        override val actions = mapOf(
+            "key" to act { a ->
+                val key = a.str("key")
+                if (isWindows) {
+                    val vk = mapOf("play_pause" to 179, "next" to 176, "previous" to 177, "stop" to 178)[key] ?: throw ActionException("key: play_pause|next|previous|stop")
+                    powershell("(New-Object -ComObject WScript.Shell).SendKeys([char]$vk)")
+                } else {
+                    val cmd = mapOf("play_pause" to "play-pause", "next" to "next", "previous" to "previous", "stop" to "stop")[key]
+                        ?: throw ActionException("key: play_pause|next|previous|stop")
+                    execOk("playerctl", cmd)
+                }
+                result("key" to key)
+            },
+            "volume" to act { a ->
+                if (isWindows) {
+                    // No volume API without native code: press the volume keys (2 % per press).
+                    a.strOrNull("mute")?.let { powershell("(New-Object -ComObject WScript.Shell).SendKeys([char]173)") }
+                    val change = a.intOr("change", 0)
+                    if (change != 0) powershell("\$s=New-Object -ComObject WScript.Shell; 1..${kotlin.math.abs(change) / 2}|%{\$s.SendKeys([char]${if (change > 0) 175 else 174})}")
+                    result("changed" to change)
+                } else {
+                    val sink = "@DEFAULT_AUDIO_SINK@"
+                    a.strOrNull("level")?.toIntOrNull()?.let { execOk("wpctl", "set-volume", sink, "${it.coerceIn(0, 150) / 100.0}") }
+                    a.intOr("change", 0).takeIf { it != 0 }?.let { execOk("wpctl", "set-volume", sink, "${kotlin.math.abs(it)}%${if (it > 0) "+" else "-"}") }
+                    a.strOrNull("mute")?.let { execOk("wpctl", "set-mute", sink, if (it == "toggle") "toggle" else if (it.toBoolean()) "1" else "0") }
+                    val now = exec(listOf("wpctl", "get-volume", sink), 5_000).stdout.trim()   // "Volume: 0.40 [MUTED]"
+                    result("level" to now.substringAfter("Volume: ").substringBefore(' ').toDoubleOrNull()?.let { (it * 100).toInt() },
+                        "muted" to now.contains("MUTED"))
+                }
+            },
+        )
+    },
+    object : Capability("process", "Processes", "Run commands as the user, list and stop processes") {
+        override val actions = mapOf(
+            "run" to act { a ->
+                val r = exec(shell(a.str("command")), a.longOr("timeoutMs", 60_000), a.strOrNull("cwd")?.let(::path),
+                    a.strOrNull("stdin")?.toByteArray())
+                result("exit" to r.exit, "stdout" to r.stdout, "stderr" to r.stderr, "timedOut" to r.timedOut)
+            },
+            "list" to act { a ->
+                val limit = a.intOr("limit", 100)
+                val procs = ProcessHandle.allProcesses().toList()
+                    .sortedByDescending { it.info().totalCpuDuration().orElse(java.time.Duration.ZERO) }
+                    .take(limit).map { p ->
+                        val i = p.info()
+                        mapOf("pid" to p.pid(), "command" to i.command().orElse(null), "args" to i.arguments().map { it.joinToString(" ").take(200) }.orElse(null),
+                            "user" to i.user().orElse(null), "cpuMs" to i.totalCpuDuration().map { it.toMillis() }.orElse(null))
+                    }
+                result("processes" to procs)
+            },
+            "kill" to act { a ->
+                val pid = a.longOr("pid", -1)
+                val p = ProcessHandle.of(pid).orElseThrow { ActionException("no process $pid") }
+                val ok = if (a.boolOr("force", false)) p.destroyForcibly() else p.destroy()
+                result("signalled" to ok)
+            },
+        )
+    },
+    FilesystemCapability(File(System.getProperty("user.home"))),
+    object : Capability("screenshot", "Screenshot", "Capture the screen") {
+        override fun unavailableReason() = when {
+            isWayland && !has("spectacle") && !has("grim") && !has("gnome-screenshot") -> "Wayland: needs spectacle, grim or gnome-screenshot"
+            !isWayland && GraphicsEnvironment.isHeadless() -> "no display"
+            else -> null
+        }
+        override val actions = mapOf("take" to act { a ->
+            val img: BufferedImage = if (isWayland) {
+                val tmp = Files.createTempFile("jav-shot", ".png").toFile()
+                try {
+                    when {
+                        has("spectacle") -> execOk("spectacle", "-b", "-n", "-f", "-o", tmp.absolutePath)
+                        has("grim") -> execOk("grim", tmp.absolutePath)
+                        else -> execOk("gnome-screenshot", "-f", tmp.absolutePath)
+                    }
+                    ImageIO.read(tmp) ?: throw ActionException("screenshot tool wrote no image")
+                } finally { tmp.delete() }
+            } else withContext(Dispatchers.IO) {
+                val bounds = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+                    .map { it.defaultConfiguration.bounds }.reduce { acc, r -> acc.union(r) }
+                Robot().createScreenCapture(Rectangle(bounds))
+            }
+            val png = encodePng(img, a.intOr("maxWidth", 1920))
+            result("format" to "png", "width" to png.second, "height" to png.third, "base64" to png.first.b64())
+        })
+    },
+    object : Capability("lock", "Lock screen", "Lock the session") {
+        override val actions = mapOf("screen" to act { _ ->
+            if (isWindows) execOk("rundll32.exe", "user32.dll,LockWorkStation") else execOk("loginctl", "lock-session")
+            result("locked" to true)
+        })
+    },
+    object : Capability("poweroff", "Power off", "Shut the device down", enabledByDefault = false) {
+        override val actions = mapOf("now" to act { _ ->
+            if (isWindows) execOk("shutdown", "/s", "/t", "0") else execOk("systemctl", "poweroff")
+            result("poweringOff" to true)
+        })
+    },
+    object : Capability("reboot", "Reboot", "Restart the device", enabledByDefault = false) {
+        override val actions = mapOf("now" to act { _ ->
+            if (isWindows) execOk("shutdown", "/r", "/t", "0") else execOk("systemctl", "reboot")
+            result("rebooting" to true)
+        })
+    },
+    object : Capability("root", "Root / admin", "Run commands with administrator rights", enabledByDefault = false) {
+        override fun unavailableReason() = "not supported on desktop yet (would need sudo / UAC prompts)"
+        override val actions = emptyMap<String, jav.dcm.Action>()
+    },
+)
+
+private suspend fun open(target: String) {
+    when {
+        isWindows -> execOk("cmd", "/c", "start", "", target)
+        has("xdg-open") -> withContext(Dispatchers.IO) { ProcessBuilder("xdg-open", target).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectErrorStream(true).start() }
+        Desktop.isDesktopSupported() -> withContext(Dispatchers.IO) {
+            if (target.contains("://")) Desktop.getDesktop().browse(URI(target)) else Desktop.getDesktop().open(File(target))
+        }
+        else -> throw ActionException("no way to open things here")
+    }
+}
+
+/** PNG, scaled down to [maxWidth]. Returns (bytes, width, height). */
+fun encodePng(src: BufferedImage, maxWidth: Int): Triple<ByteArray, Int, Int> {
+    val img = if (maxWidth in 1 until src.width) {
+        val h = src.height * maxWidth / src.width
+        BufferedImage(maxWidth, h, BufferedImage.TYPE_INT_RGB).also {
+            val g = it.createGraphics()
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            g.drawImage(src, 0, 0, maxWidth, h, null); g.dispose()
+        }
+    } else src
+    val out = ByteArrayOutputStream()
+    ImageIO.write(img, "png", out)
+    return Triple(out.toByteArray(), img.width, img.height)
+}

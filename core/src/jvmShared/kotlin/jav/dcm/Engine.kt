@@ -1,0 +1,267 @@
+package jav.dcm
+
+import jav.link.Frame
+import jav.link.Link
+import jav.link.LinkException
+import jav.link.LocalSide
+import jav.link.TlsIdentity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonArray
+import java.net.ServerSocket
+import javax.net.ssl.SSLSocket
+
+enum class LogLevel { DEBUG, INFO, WARN, ERROR }
+data class LogEntry(val time: Long, val level: LogLevel, val message: String)
+
+/** One action the proxy made this device do: what the owner sees (the "visible indicator" and audit log). */
+data class ActionRecord(
+    val time: Long, val action: String, val args: String, val ok: Boolean, val error: String?, val ms: Long, val summary: String,
+)
+
+data class LinkState(
+    val connected: Boolean = false,
+    val proxyId: String? = null,
+    val remote: String? = null,
+    val dialedByDevice: Boolean? = null,
+    val since: Long? = null,
+    val lastError: String? = null,
+    val listening: String? = null,
+    val dialing: String? = null,
+)
+
+/**
+ * Device control module. Keeps one authenticated link to the proxy, whoever dialed, and runs the proxy's
+ * requests through the enabled capabilities.
+ */
+class DcmEngine(
+    initialConfig: DcmConfig,
+    val identity: TlsIdentity,
+    /** e.g. "linux", "windows", "android". */
+    val platform: String,
+    capabilities: List<Capability>,
+    /** Persist config changes (file on desktop, prefs on Android). */
+    private val saveConfig: (DcmConfig) -> Unit = {},
+    /** Called after every action (Android updates its notification). */
+    private val onAction: (ActionRecord) -> Unit = {},
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val caps = capabilities.associateBy { it.id }
+    val allCapabilities: List<Capability> = capabilities
+
+    private val _config = MutableStateFlow(initialConfig)
+    val config: StateFlow<DcmConfig> = _config.asStateFlow()
+    private val _link = MutableStateFlow(LinkState())
+    val linkState: StateFlow<LinkState> = _link.asStateFlow()
+    private val _actions = MutableStateFlow<List<ActionRecord>>(emptyList())
+    /** Newest first. */
+    val actions: StateFlow<List<ActionRecord>> = _actions.asStateFlow()
+    private val _log = MutableStateFlow<List<LogEntry>>(emptyList())
+    val log: StateFlow<List<LogEntry>> = _log.asStateFlow()
+    private val _logEvents = MutableSharedFlow<LogEntry>(extraBufferCapacity = 256)
+    val logEvents: SharedFlow<LogEntry> = _logEvents.asSharedFlow()
+    /** Bumped whenever availability may have changed (Shizuku granted, permission given…), for the UI. */
+    private val _capsVersion = MutableStateFlow(0)
+    val capsVersion: StateFlow<Int> = _capsVersion.asStateFlow()
+
+    @Volatile private var current: Link? = null
+    private var listener: ServerSocket? = null
+    private var jobs = mutableListOf<Job>()
+
+    fun capabilityInfo(): List<CapabilityInfo> = allCapabilities.map { c ->
+        val reason = runCatching { c.unavailableReason() }.getOrElse { it.message }
+        CapabilityInfo(c.id, c.title, c.description, c.actions.keys.map { "${c.id}.$it" }.sorted(),
+            enabled = _config.value.isEnabled(c), available = reason == null, reason = reason)
+    }
+
+    /** What the device announces: enabled and usable right now. */
+    fun activeCapabilities(): List<String> = capabilityInfo().filter { it.enabled && it.available }.map { it.id }
+
+    // ------------------------------------------------------------ lifecycle
+
+    fun start() {
+        val c = _config.value
+        log(LogLevel.INFO, "Device ${c.name} · ${c.uuid} · TLS ${identity.fingerprint.take(23)}…")
+        log(LogLevel.INFO, "Capabilities on: ${activeCapabilities().joinToString()}")
+        if (c.listenPort > 0) jobs += scope.launch(Dispatchers.IO) { listenLoop(c.listenHost, c.listenPort) }
+        if (c.proxyHost.isNotBlank()) jobs += scope.launch { dialLoop(c.proxyHost, c.proxyPort) }
+        if (c.listenPort <= 0 && c.proxyHost.isBlank()) log(LogLevel.WARN, "Neither listening nor dialing: the proxy can't reach this device")
+    }
+
+    fun stop() {
+        jobs.forEach { it.cancel() }; jobs.clear()
+        runCatching { listener?.close() }; listener = null
+        current?.close("stopped"); current = null
+        _link.value = LinkState()
+    }
+
+    fun close() { stop(); scope.cancel() }
+
+    /** Applies a new config; restarts listening/dialing if the network part changed. */
+    fun updateConfig(c: DcmConfig) {
+        val old = _config.value
+        _config.value = c
+        saveConfig(c)
+        if (old.copy(capabilities = emptyMap()) != c.copy(capabilities = emptyMap())) { stop(); start() }
+        if (old.capabilities != c.capabilities) {
+            allCapabilities.filter { c.isEnabled(it) && !old.isEnabled(it) }.forEach { runCatching { it.onEnabled() } }
+            capabilitiesChanged()
+        }
+    }
+
+    fun setEnabled(id: String, on: Boolean) = updateConfig(_config.value.let { it.copy(capabilities = it.capabilities + (id to on)) })
+
+    /** Tell the proxy (and the UI) the capability list changed. */
+    fun capabilitiesChanged() {
+        _capsVersion.update { it + 1 }
+        val l = current ?: return
+        scope.launch {
+            runCatching { l.event("capabilities", buildJsonObject { put("active", JsonArray(activeCapabilities().map(::JsonPrimitive))) }) }
+        }
+    }
+
+    // ------------------------------------------------------------ connections
+
+    private suspend fun listenLoop(host: String, port: Int) {
+        val server = try {
+            identity.serverSocket(host, port)
+        } catch (e: Exception) {
+            log(LogLevel.ERROR, "Can't listen on $host:$port: ${e.message}")
+            return
+        }
+        listener = server
+        _link.update { it.copy(listening = "$host:$port") }
+        log(LogLevel.INFO, "Listening for the proxy on $host:$port")
+        while (scope.isActive && !server.isClosed) {
+            val s = try { server.accept() as SSLSocket } catch (e: Exception) { break }
+            scope.launch {
+                try {
+                    adopt(Link.handshake(s, identity.fingerprint, local(), dialedByDevice = false))
+                } catch (e: CancellationException) { throw e
+                } catch (e: Exception) {
+                    log(LogLevel.WARN, "Refused ${s.remoteSocketAddress}: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private suspend fun dialLoop(host: String, port: Int) {
+        _link.update { it.copy(dialing = "$host:$port") }
+        var backoff = 2_000L
+        while (scope.isActive) {
+            if (current?.isOpen == true) { delay(5_000); continue }
+            try {
+                val (sock, fp) = withContext(Dispatchers.IO) { identity.connect(host, port) }
+                adopt(Link.handshake(sock, fp, local(), dialedByDevice = true))
+                backoff = 2_000L
+            } catch (e: CancellationException) { throw e
+            } catch (e: Exception) {
+                _link.update { it.copy(lastError = "dial $host:$port: ${e.message}") }
+                if (backoff == 2_000L || backoff >= 30_000L) log(LogLevel.DEBUG, "Can't reach proxy at $host:$port: ${e.message}")
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(30_000L)
+            }
+        }
+    }
+
+    private fun local() = _config.value.let { LocalSide.Device(it.uuid, it.name, platform, activeCapabilities(), it.key) }
+
+    @Synchronized
+    private fun adopt(l: Link) {
+        val cur = current
+        if (!Link.replaces(l, cur)) {
+            log(LogLevel.DEBUG, "Duplicate link from ${l.remoteAddress} dropped, keeping ${cur?.remoteAddress}")
+            l.close("duplicate")
+            return
+        }
+        current = l
+        cur?.close("replaced by a newer link")
+        l.start(scope, onRequest = ::handle, onClosed = { closed, reason ->
+            if (current === closed) {
+                current = null
+                _link.update { it.copy(connected = false, lastError = reason) }
+                log(LogLevel.WARN, "Proxy link closed: $reason")
+            }
+        })
+        _link.update {
+            it.copy(connected = true, proxyId = l.peer.uuid, remote = l.remoteAddress, dialedByDevice = l.dialedByDevice,
+                since = System.currentTimeMillis(), lastError = null)
+        }
+        log(LogLevel.INFO, "Connected to proxy ${l.peer.uuid} at ${l.remoteAddress} (${if (l.dialedByDevice) "we dialed" else "proxy dialed"})")
+    }
+
+    // ------------------------------------------------------------ actions
+
+    /** A request from the proxy. */
+    private suspend fun handle(req: Frame): Frame {
+        val action = req.action ?: return Frame("res", ok = false, error = "no action")
+        val args = req.args ?: JsonObject(emptyMap())
+        val t0 = System.currentTimeMillis()
+        val (ok, data, error) = try {
+            Triple(true, run(action, args), null)
+        } catch (e: CancellationException) { throw e
+        } catch (e: ActionException) {
+            Triple(false, null, e.message)
+        } catch (e: Exception) {
+            Triple(false, null, "${e::class.simpleName}: ${e.message}")
+        }
+        val ms = System.currentTimeMillis() - t0
+        if (action != "capabilities") record(action, args, ok, error, ms, data)
+        return Frame("res", ok = ok, data = data, error = error)
+    }
+
+    /** Runs an action locally (also used by the debug UI's "try" buttons). */
+    suspend fun run(action: String, args: JsonObject): JsonObject {
+        if (action == "capabilities") {
+            return buildJsonObject {
+                put("platform", JsonPrimitive(platform))
+                put("active", JsonArray(activeCapabilities().map(::JsonPrimitive)))
+                put("all", jav.link.LinkJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(CapabilityInfo.serializer()), capabilityInfo()))
+            }
+        }
+        val capId = action.substringBefore('.')
+        val verb = action.substringAfter('.', "")
+        val cap = caps[capId] ?: throw ActionException("unknown capability \"$capId\" (see the \"capabilities\" action)")
+        if (!_config.value.isEnabled(cap)) throw ActionException("capability \"$capId\" is turned off on this device")
+        cap.unavailableReason()?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
+        val fn = cap.actions[verb] ?: throw ActionException("\"$capId\" has no action \"$verb\" (has: ${cap.actions.keys.joinToString()})")
+        return withTimeout(args.longOr("timeoutMs", 60_000L) + 5_000L) { fn(args) }
+    }
+
+    private fun record(action: String, args: JsonObject, ok: Boolean, error: String?, ms: Long, data: JsonObject?) {
+        val argText = args.entries.joinToString(", ") { (k, v) ->
+            val s = v.toString().let { if (it.length > 60) it.take(57) + "…\"" else it }
+            "$k=$s"
+        }
+        val summary = data?.entries?.firstOrNull()?.let { (k, v) -> "$k=" + v.toString().take(60) } ?: ""
+        val r = ActionRecord(System.currentTimeMillis(), action, argText, ok, error, ms, summary)
+        _actions.update { (listOf(r) + it).take(200) }
+        log(if (ok) LogLevel.INFO else LogLevel.WARN, "ACTION $action($argText) → ${if (ok) "ok" else "error: $error"} · $ms ms")
+        runCatching { onAction(r) }
+    }
+
+    fun log(level: LogLevel, message: String) {
+        val e = LogEntry(System.currentTimeMillis(), level, message)
+        _log.update { (it + e).takeLast(400) }
+        _logEvents.tryEmit(e)
+    }
+}

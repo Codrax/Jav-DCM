@@ -1,0 +1,74 @@
+# Jav link protocol v1 (device ⇄ proxy)
+
+Between a **DCM** (device control module) and the **CAP** (client access proxy). Clients never speak
+this; they use the CAP's HTTPS API (Jav-CAP/PROTOCOL.md).
+
+## Transport
+- TLS 1.2+/1.3 over TCP. Each side has a **self-signed EC P-256 certificate**, made on first start
+  (desktop: `dcm-tls.p12` next to `dcm.conf`; Android: app files; CAP: `cap-tls.p12`).
+- Either side may dial:
+  - **device → proxy**, port **7721**: the device has `proxy_host` set;
+  - **proxy → device**, port **7730**: the proxy's `cap.conf` gives the device a `host=`.
+- Each side dials only while it has no link. If both links come up at once, both ends keep the
+  device-dialed one (`Link.replaces`).
+- Frames: one JSON object per line (UTF-8, `\n`).
+
+## Authentication (pairing key, channel-bound)
+Certificates are not trusted by themselves. Both sides prove they know the device's **key** (32
+random bytes, base64url, made by the device on first start), and the proof is bound to this TLS
+connection:
+
+```
+→ {"t":"hello","v":1,"role":"device","uuid":…,"name":…,"platform":…,"caps":[…],"nonce":N_d}
+← {"t":"hello","v":1,"role":"proxy","uuid":<proxy id>,"nonce":N_p}
+both: {"t":"auth","mac": HMAC-SHA256(key, "jav-link/1|<own role>|N_d|N_p|<server cert SHA-256 fingerprint>")}
+both: {"t":"ready"}
+```
+- The proxy looks the key up by the device's uuid in `cap.conf`. Unknown uuid →
+  `{"t":"error"}` and the connection closes. The CAP lists recent unknown devices, for pairing.
+- The fingerprint is the TLS **server** certificate as each side saw it. A man in the middle
+  presents its own certificate, so the MACs don't match and both sides refuse. Test:
+  `LinkTest.relayInTheMiddleIsDetected`.
+- The key never crosses the wire. Each nonce is used once.
+
+## After `ready`
+| frame | direction | meaning |
+|---|---|---|
+| `{"t":"req","id":n,"action":"cap.verb","args":{…}}` | proxy → device | run an action |
+| `{"t":"res","id":n,"ok":true,"data":{…}}` / `{"t":"res","id":n,"ok":false,"error":"…"}` | device → proxy | its result |
+| `{"t":"event","action":"capabilities","data":{"active":[…]}}` | device → proxy | the capability set changed (toggled, permission granted, Shizuku started) |
+| `{"t":"ping"}` / `{"t":"pong"}` | both | every 20 s; no traffic for 65 s = dead link |
+
+## Capabilities
+A device announces its **capabilities**: groups of actions the owner has enabled (desktop: the
+`[capabilities]` section of `dcm.conf`; Android: switches in the app) that are usable right now.
+- The list is sent in `hello.caps`, again in a `capabilities` event whenever it changes, and in full
+  through the built-in `capabilities` action. That action returns every capability with `enabled`,
+  `available`, the `reason` if unavailable, and its actions.
+- Actions are named `<capability>.<verb>`. A disabled or unavailable capability refuses with an error
+  that says why.
+- Platforms add their own capabilities (Android has the `android-*` ones).
+
+| capability | actions | desktop (Linux / Windows) | Android |
+|---|---|---|---|
+| `info` | `get` | OS, host, user, CPU, memory, battery | model, Android, battery, storage, LAN addresses, Shizuku state |
+| `notify` | `show {title?, text}` | notify-send / balloon | notification |
+| `browser` | `open {url}` | default browser | Shizuku `am start`, else directly with "display over other apps", else a tap-to-open notification |
+| `launch` | `app {command}` / `open {path}` (desktop), `list {query?}` / `app {package}` (Android) | | |
+| `clipboard` | `get`, `set {text}` | wl-copy/wl-paste or AWT | set; get needs Shizuku |
+| `media` | `key {key: play_pause\|next\|previous\|stop}`, `volume {level?, change?, mute?}` | playerctl, wpctl / media keys | AudioManager |
+| `torch` | `set {on}` | – | flashlight |
+| `process` | `run {command, cwd?, stdin?, timeoutMs?}`, desktop also `list`, `kill {pid, force?}` | as the user | shell user with Shizuku, else app sandbox (`as` in the result) |
+| `filesystem` | `list`, `stat`, `read {path, maxBytes?}`, `write {path, text\|base64, append?}`, `mkdir`, `delete {recursive?}` | home = `~` | needs All files access (Shizuku can grant it) |
+| `screenshot` | `take {maxWidth?}` → PNG base64 | spectacle/grim/gnome-screenshot (Wayland), AWT (X11/Windows) | Shizuku `screencap` |
+| `input` | `tap {x,y}`, `swipe`, `text {text}`, `key {key}` | – | Shizuku |
+| `lock` | `screen` | loginctl / LockWorkStation | Shizuku |
+| `poweroff`, `reboot` | `now` | systemctl / shutdown — **off by default** | Shizuku — **off by default** |
+| `root` | `run {command}` | not yet | Shizuku running as root — **off by default** |
+| `android-install` | `apk {base64\|path}`, `uninstall {package}` | – | Shizuku `pm` — **off by default** |
+| `android-contacts` | `search {query?, limit?}` | – | READ_CONTACTS — **off by default** |
+| `android-call` | `dial {number}`, `end` | – | CALL_PHONE — **off by default** |
+| `android-message` | `send {to, text}`, `list {box?, limit?}` | – | SMS — **off by default** |
+
+Every action the proxy runs is logged on the device. Desktop: `dcm-actions.log`, with arguments only,
+never results. Android: the ongoing notification names the last action, and the debug UI lists them.

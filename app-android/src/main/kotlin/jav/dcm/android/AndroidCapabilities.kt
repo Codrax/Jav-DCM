@@ -1,0 +1,318 @@
+package jav.dcm.android
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.ContactsContract
+import android.provider.Settings
+import android.telecom.TelecomManager
+import android.telephony.SmsManager
+import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
+import jav.dcm.ActionException
+import jav.dcm.Capability
+import jav.dcm.FilesystemCapability
+import jav.dcm.act
+import jav.dcm.b64
+import jav.dcm.boolOr
+import jav.dcm.intOr
+import jav.dcm.longOr
+import jav.dcm.result
+import jav.dcm.str
+import jav.dcm.strOrNull
+import jav.dcm.unb64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** A capability that needs runtime permissions and/or Shizuku. */
+abstract class AndroidCapability(
+    protected val ctx: Context,
+    id: String, title: String, description: String,
+    enabledByDefault: Boolean = true,
+    val permissions: List<String> = emptyList(),
+    val needsShizuku: Boolean = false,
+) : Capability(id, title, description, enabledByDefault) {
+    override fun unavailableReason(): String? {
+        if (needsShizuku) ShizukuShell.problem(DcmHolder.shizukuEnabled(ctx))?.let { return it }
+        val m = Grants.missing(ctx, permissions)
+        if (m.isNotEmpty()) return "permission not granted: " + m.joinToString { it.substringAfterLast('.') } + " (open the app to allow)"
+        return extraReason()
+    }
+    open fun extraReason(): String? = null
+    override fun onEnabled() { Grants.request(ctx, permissions) }
+}
+
+private val shizukuOn get() = ShizukuShell.ready()
+
+/** Opens an activity from the background: Shizuku `am start`, else directly with "display over other apps", else a tap-to-open notification. */
+private suspend fun Context.openActivity(intent: Intent, amArgs: String, label: String): Map<String, Any?> {
+    if (DcmHolder.shizukuEnabled(this) && shizukuOn) {
+        shizuku("am start --user current $amArgs")
+        return mapOf("opened" to true, "via" to "shizuku")
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (Settings.canDrawOverlays(this)) {
+        withContext(Dispatchers.Main) { startActivity(intent) }
+        return mapOf("opened" to true, "via" to "overlay permission")
+    }
+    // Android blocks background activity starts: leave it one tap away.
+    val nm = getSystemService(NotificationManager::class.java)
+    nm.createNotificationChannel(NotificationChannel(CHANNEL_REQUESTS, "Requests from Jav", NotificationManager.IMPORTANCE_HIGH))
+    val pi = PendingIntent.getActivity(this, label.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    nm.notify(label.hashCode(), NotificationCompat.Builder(this, CHANNEL_REQUESTS)
+        .setSmallIcon(android.R.drawable.ic_menu_send).setContentTitle("Jav: tap to open").setContentText(label)
+        .setContentIntent(pi).setAutoCancel(true).build())
+    return mapOf("opened" to false, "via" to "notification (tap to open; turn on Shizuku or \"display over other apps\" to open directly)")
+}
+
+private const val CHANNEL_REQUESTS = "dcm_requests"
+private const val CHANNEL_NOTIFY = "dcm_notify"
+
+fun androidCapabilities(ctx: Context): List<Capability> {
+    val audio = ctx.getSystemService(AudioManager::class.java)
+    return listOf(
+        object : AndroidCapability(ctx, "info", "Device info", "Model, Android version, battery, storage, network") {
+            override val actions = mapOf("get" to act { _ ->
+                val bm = ctx.getSystemService(BatteryManager::class.java)
+                val data = Environment.getDataDirectory()
+                result(
+                    "model" to "${Build.MANUFACTURER} ${Build.MODEL}", "device" to Build.DEVICE, "android" to Build.VERSION.RELEASE,
+                    "sdk" to Build.VERSION.SDK_INT, "battery" to bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                    "charging" to bm.isCharging, "storageFree" to data.freeSpace, "storageTotal" to data.totalSpace,
+                    "uptimeSeconds" to SystemClock.elapsedRealtime() / 1000, "addresses" to DcmHolder.localAddresses(),
+                    "shizuku" to when { shizukuOn && ShizukuShell.isRoot() -> "root"; shizukuOn -> "shell"; else -> "off" },
+                )
+            })
+        },
+        object : AndroidCapability(ctx, "notify", "Notifications", "Show a notification on this phone") {
+            override fun extraReason() = if (!Grants.notificationsAllowed(ctx)) "notifications are blocked for this app" else null
+            override val actions = mapOf("show" to act { a ->
+                val nm = ctx.getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(NotificationChannel(CHANNEL_NOTIFY, "Messages from Jav", NotificationManager.IMPORTANCE_HIGH))
+                val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+                nm.notify(id, NotificationCompat.Builder(ctx, CHANNEL_NOTIFY).setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle(a.strOrNull("title") ?: "Jav").setContentText(a.str("text"))
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(a.str("text"))).setAutoCancel(true).build())
+                result("shown" to true, "id" to id)
+            })
+        },
+        object : AndroidCapability(ctx, "browser", "Browser", "Open a web page") {
+            override val actions = mapOf("open" to act { a ->
+                val url = a.str("url")
+                if (!url.startsWith("http://") && !url.startsWith("https://")) throw ActionException("only http(s) URLs")
+                result("url" to url, *ctx.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)),
+                    "-a android.intent.action.VIEW -d ${shellQuote(url)}", url).toList().toTypedArray())
+            })
+        },
+        object : AndroidCapability(ctx, "launch", "Launch apps", "List installed apps and open them") {
+            override val actions = mapOf(
+                "list" to act { a ->
+                    val pm = ctx.packageManager
+                    val q = a.strOrNull("query")?.lowercase()
+                    val apps = withContext(Dispatchers.IO) {
+                        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+                            .filter { q == null || it.first.lowercase().contains(q) || it.second.contains(q) }
+                            .distinctBy { it.second }.sortedBy { it.first.lowercase() }
+                    }
+                    result("apps" to apps.map { mapOf("label" to it.first, "package" to it.second) })
+                },
+                "app" to act { a ->
+                    val pkg = a.str("package")
+                    val intent = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: throw ActionException("no app $pkg (see launch.list)")
+                    val comp = intent.component!!.flattenToShortString()
+                    result("package" to pkg, *ctx.openActivity(intent, "-n ${shellQuote(comp)}", pkg).toList().toTypedArray())
+                },
+            )
+        },
+        object : AndroidCapability(ctx, "clipboard", "Clipboard", "Set the clipboard (reading needs Shizuku)") {
+            override val actions = mapOf(
+                "set" to act { a ->
+                    withContext(Dispatchers.Main) {
+                        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Jav", a.str("text")))
+                    }
+                    result("set" to true)
+                },
+                "get" to act { _ ->
+                    // Android only lets the foreground app or the keyboard read it.
+                    if (!shizukuOn) throw ActionException("reading the clipboard in the background needs Shizuku")
+                    val r = shizuku("cmd clipboard get-primary-clip 2>/dev/null || service call clipboard 2")
+                    result("text" to r.text.trim())
+                },
+            )
+        },
+        object : AndroidCapability(ctx, "media", "Media & volume", "Play/pause/next/previous and the media volume") {
+            override val actions = mapOf(
+                "key" to act { a ->
+                    val code = when (a.str("key")) {
+                        "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                        "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS; "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+                        else -> throw ActionException("key: play_pause|next|previous|stop")
+                    }
+                    audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                    audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                    result("key" to a.str("key"))
+                },
+                "volume" to act { a ->
+                    val s = AudioManager.STREAM_MUSIC
+                    val max = audio.getStreamMaxVolume(s)
+                    a.strOrNull("level")?.toIntOrNull()?.let { audio.setStreamVolume(s, (it.coerceIn(0, 100) * max + 50) / 100, AudioManager.FLAG_SHOW_UI) }
+                    a.intOr("change", 0).takeIf { it != 0 }?.let { ch ->
+                        val now = audio.getStreamVolume(s)
+                        audio.setStreamVolume(s, (now + (ch * max + (if (ch > 0) 99 else -99)) / 100).coerceIn(0, max), AudioManager.FLAG_SHOW_UI)
+                    }
+                    a.strOrNull("mute")?.let {
+                        audio.adjustStreamVolume(s, when (it) { "toggle" -> AudioManager.ADJUST_TOGGLE_MUTE; "true" -> AudioManager.ADJUST_MUTE; else -> AudioManager.ADJUST_UNMUTE }, 0)
+                    }
+                    result("level" to audio.getStreamVolume(s) * 100 / max, "muted" to audio.isStreamMute(s))
+                },
+            )
+        },
+        object : AndroidCapability(ctx, "torch", "Flashlight", "Turn the flashlight on or off") {
+            private val cam = ctx.getSystemService(CameraManager::class.java)
+            private val torchId get() = cam.cameraIdList.firstOrNull { cam.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+            override fun extraReason() = if (runCatching { torchId }.getOrNull() == null) "no flash" else null
+            override val actions = mapOf("set" to act { a ->
+                cam.setTorchMode(torchId!!, a.boolOr("on", true)); result("on" to a.boolOr("on", true))
+            })
+        },
+        object : AndroidCapability(ctx, "process", "Shell", "Run shell commands (as the shell user with Shizuku, else inside this app's sandbox)") {
+            override val actions = mapOf("run" to act { a ->
+                val cmd = a.str("command")
+                val viaShizuku = shizukuOn && !a.boolOr("sandbox", false)
+                val p = if (viaShizuku) ShizukuShell.process(cmd) else withContext(Dispatchers.IO) { ProcessBuilder("sh", "-c", cmd).start() }
+                val r = collect(p, a.longOr("timeoutMs", 60_000), a.strOrNull("stdin")?.toByteArray(), maxOut = 1 shl 20)
+                result("exit" to r.exit, "stdout" to r.text, "stderr" to r.stderr, "timedOut" to r.timedOut,
+                    "as" to if (viaShizuku) (if (ShizukuShell.isRoot()) "root" else "shell") else "app")
+            })
+        },
+        object : FilesystemCapability(Environment.getExternalStorageDirectory(), {
+            if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) "needs \"All files access\" (open the app, or turn on Shizuku and re-enable)" else null
+        }) {
+            override fun onEnabled() {
+                // With Shizuku we can grant all-files access ourselves; otherwise the app shows the settings button.
+                if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager() && shizukuOn) DcmHolder.launch {
+                    runCatching { shizuku("appops set ${ctx.packageName} MANAGE_EXTERNAL_STORAGE allow") }
+                    DcmHolder.engine(ctx).capabilitiesChanged()
+                }
+            }
+        },
+        object : AndroidCapability(ctx, "screenshot", "Screenshot", "Capture the screen", needsShizuku = true) {
+            override val actions = mapOf("take" to act { a ->
+                val png = shizuku("screencap -p", 15_000).stdout
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size) ?: throw ActionException("screencap gave no image")
+                val maxW = a.intOr("maxWidth", 1080)
+                val out = if (bmp.width > maxW) android.graphics.Bitmap.createScaledBitmap(bmp, maxW, bmp.height * maxW / bmp.width, true) else bmp
+                val bytes = java.io.ByteArrayOutputStream().also { out.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+                result("format" to "png", "width" to out.width, "height" to out.height, "base64" to bytes.b64())
+            })
+        },
+        object : AndroidCapability(ctx, "input", "Input", "Tap, swipe, type text and press keys", needsShizuku = true) {
+            override val actions = mapOf(
+                "tap" to act { a -> shizuku("input tap ${a.intOr("x", -1)} ${a.intOr("y", -1)}"); result("ok" to true) },
+                "swipe" to act { a ->
+                    shizuku("input swipe ${a.intOr("x1", 0)} ${a.intOr("y1", 0)} ${a.intOr("x2", 0)} ${a.intOr("y2", 0)} ${a.intOr("ms", 300)}")
+                    result("ok" to true)
+                },
+                "text" to act { a -> shizuku("input text ${shellQuote(a.str("text").replace(" ", "%s"))}"); result("ok" to true) },
+                "key" to act { a -> shizuku("input keyevent ${shellQuote(a.str("key"))}"); result("ok" to true) },
+            )
+        },
+        object : AndroidCapability(ctx, "lock", "Lock screen", "Turn the screen off", needsShizuku = true) {
+            override val actions = mapOf("screen" to act { _ -> shizuku("input keyevent 223"); result("locked" to true) })
+        },
+        object : AndroidCapability(ctx, "poweroff", "Power off", "Shut the phone down", enabledByDefault = false, needsShizuku = true) {
+            override val actions = mapOf("now" to act { _ -> shizuku("svc power shutdown"); result("poweringOff" to true) })
+        },
+        object : AndroidCapability(ctx, "reboot", "Reboot", "Restart the phone", enabledByDefault = false, needsShizuku = true) {
+            override val actions = mapOf("now" to act { _ -> shizuku("svc power reboot"); result("rebooting" to true) })
+        },
+        object : AndroidCapability(ctx, "root", "Root", "Run commands as root (Shizuku started with root)", enabledByDefault = false, needsShizuku = true) {
+            override fun extraReason() = if (!ShizukuShell.isRoot()) "Shizuku runs as shell, not root" else null
+            override val actions = mapOf("run" to act { a ->
+                val r = collect(ShizukuShell.process(a.str("command")), a.longOr("timeoutMs", 60_000), maxOut = 1 shl 20)
+                result("exit" to r.exit, "stdout" to r.text, "stderr" to r.stderr, "timedOut" to r.timedOut)
+            })
+        },
+        // ---- Android-only
+        object : AndroidCapability(ctx, "android-install", "Install apps", "Install and uninstall APKs", enabledByDefault = false, needsShizuku = true) {
+            override val actions = mapOf(
+                "apk" to act { a ->
+                    val bytes = a.strOrNull("base64")?.unb64() ?: a.strOrNull("path")?.let { File(it).readBytes() } ?: throw ActionException("base64 or path")
+                    val r = shizuku("pm install -r -S ${bytes.size}", 120_000, stdin = bytes)
+                    result("output" to r.text.trim())
+                },
+                "uninstall" to act { a -> result("output" to shizuku("pm uninstall ${shellQuote(a.str("package"))}").text.trim()) },
+            )
+        },
+        object : AndroidCapability(ctx, "android-contacts", "Contacts", "Search contacts and their numbers", enabledByDefault = false,
+            permissions = listOf(Manifest.permission.READ_CONTACTS)) {
+            override val actions = mapOf("search" to act { a ->
+                val q = a.strOrNull("query").orEmpty()
+                val P = ContactsContract.CommonDataKinds.Phone::class
+                val rows = mutableListOf<Map<String, Any?>>()
+                withContext(Dispatchers.IO) {
+                    ctx.contentResolver.query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.TYPE),
+                        if (q.isEmpty()) null else "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", if (q.isEmpty()) null else arrayOf("%$q%"),
+                        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+                    )?.use { c -> while (c.moveToNext() && rows.size < a.intOr("limit", 50)) rows += mapOf("name" to c.getString(0), "number" to c.getString(1), "type" to c.getInt(2)) }
+                }
+                result("contacts" to rows)
+            })
+        },
+        object : AndroidCapability(ctx, "android-call", "Phone calls", "Place and end calls", enabledByDefault = false,
+            permissions = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)) {
+            override val actions = mapOf(
+                "dial" to act { a ->
+                    val number = a.str("number")
+                    @Suppress("MissingPermission")
+                    ctx.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), null)
+                    result("calling" to number)
+                },
+                "end" to act { _ ->
+                    @Suppress("MissingPermission", "DEPRECATION")
+                    val ok = ctx.getSystemService(TelecomManager::class.java).endCall()
+                    result("ended" to ok)
+                },
+            )
+        },
+        object : AndroidCapability(ctx, "android-message", "SMS", "Send SMS and read recent ones", enabledByDefault = false,
+            permissions = listOf(Manifest.permission.SEND_SMS, Manifest.permission.READ_SMS)) {
+            override val actions = mapOf(
+                "send" to act { a ->
+                    val sms = if (Build.VERSION.SDK_INT >= 31) ctx.getSystemService(SmsManager::class.java) else @Suppress("DEPRECATION") SmsManager.getDefault()
+                    val parts = sms.divideMessage(a.str("text"))
+                    sms.sendMultipartTextMessage(a.str("to"), null, parts, null, null)
+                    result("sent" to true, "parts" to parts.size)
+                },
+                "list" to act { a ->
+                    val rows = mutableListOf<Map<String, Any?>>()
+                    withContext(Dispatchers.IO) {
+                        ctx.contentResolver.query(Uri.parse("content://sms/" + (a.strOrNull("box") ?: "inbox")),
+                            arrayOf("address", "body", "date", "read"), null, null, "date DESC")?.use { c ->
+                            while (c.moveToNext() && rows.size < a.intOr("limit", 20))
+                                rows += mapOf("from" to c.getString(0), "text" to c.getString(1), "date" to c.getLong(2), "read" to (c.getInt(3) == 1))
+                        }
+                    }
+                    result("messages" to rows)
+                },
+            )
+        },
+    )
+}

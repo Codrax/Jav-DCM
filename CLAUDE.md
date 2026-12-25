@@ -1,0 +1,55 @@
+# Jav-DCM
+
+Part of **Jav** ("YOU-DEVICE"). Device control module: runs on each device and executes actions for the
+**CAP** (client access proxy, `../Jav-CAP`). Architecture: `../CLAUDE.md`. Wire format and the capability
+table: **PROTOCOL.md** (keep it in sync with the code).
+
+## Layout
+```
+link/        KMP (jvm + android). Link protocol: Frame, TlsIdentity (BouncyCastle self-signed EC cert, PKCS12),
+             Auth (keys, nonces, channel-bound HMAC), Link (handshake, req/res, ping, duplicate rule). Used by Jav-CAP too.
+  src/jvmShared  plain folder compiled into both jvmMain and androidMain (javax.net.ssl is the same on both)
+core/        KMP. Capability model, DcmConfig + dcm.conf (INI), DcmEngine (listen + dial, one link, runs actions,
+             action log), FilesystemCapability (shared). Same jvmShared pattern.
+debug-ui/    Compose: DcmDebugScreen + DebugTabs (public: Jav-CAP uses it)
+app-desktop/ JVM host for Linux + Windows: DesktopCapabilities.kt, Main.kt (headless / --debug-ui / --render-png)
+app-android/ FGS DcmService + DcmHolder (prefs config), AndroidCapabilities.kt, ShizukuShell, Grants/SpecialAccess
+  src/debug    DebugActivity (Compose), NotificationLook (detailed, opens the UI)
+  src/release  LauncherActivity (Views: pairing, Shizuku and capability switches), NotificationLook (minimal)
+```
+Jav-CAP consumes this repo through `includeBuild("../Jav-DCM")`: the coordinates are `jav.dcm:<module>`
+(`subprojects { group = "jav.dcm" }` in the root build file). Changing `link` changes both.
+
+## Commands
+```bash
+./gradlew :link:jvmTest                     # handshake, wrong key, unknown device, MITM relay, both dial directions
+./gradlew :app-desktop:runDebug
+java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop.MainKt --dir /tmp/d2 --listen 0 --proxy 127.0.0.1:7721
+./gradlew :app-android:installDebug
+```
+`--render-png out.png` renders the debug UI offscreen.
+
+## Decisions
+- **The device config is optional.** uuid and key are generated on first start. The proxy's `cap.conf`
+  is the only place a device has to be registered. `proxy_host` is only for devices that dial out
+  (behind NAT, roaming phones).
+- Capabilities: an owner switch (config/app) AND available (tools present, permission, Shizuku). Only
+  those are announced. poweroff/reboot/root/android-* default to off.
+- Add a capability: subclass `Capability` (desktop) or `AndroidCapability` (permissions, needsShizuku), name
+  actions `cap.verb`, use `act { }` for the suspend lambdas, and add it to PROTOCOL.md.
+- Android:
+  - background activity starts are blocked. browser/launch use Shizuku `am start`, else the overlay
+    permission, else a tap-to-open notification.
+  - Shizuku 13 made `newProcess` private. `ShizukuShell` calls it by reflection, which is fine for short
+    commands. If it ever breaks, move to a UserService + AIDL.
+  - **Android 17 needs `ACCESS_LOCAL_NETWORK`** (runtime) for any LAN traffic. Without it, connections
+    from the LAN time out silently while localhost works. The activities ask for it first.
+  - Notification: the ongoing one names the last action in both builds (the device-control rule: the
+    owner can always see it).
+- App ID `com.codrutsoft.jav.dcm`, same for debug and release.
+- Ports: device listens on **7730**, dials the CAP on **7721**.
+
+## Next
+- Desktop `root` (sudo/UAC prompts), Windows media volume without SendKeys, a desktop tray icon as the visible indicator.
+- Shizuku: verify screenshot/input/install on the S23 (needs the owner to allow the app in Shizuku).
+- Per-device keys rotate? E2E client↔device (planned in ../CLAUDE.md) would sit on top of this link.
