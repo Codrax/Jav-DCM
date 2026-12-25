@@ -55,6 +55,7 @@ class LauncherActivity : Activity() {
             setOnCheckedChangeListener { _, on -> DcmHolder.setShizukuEnabled(context, on); postDelayed({ build() }, 300) }
         })
         root.addView(Button(this).apply { text = "Grant permissions"; setOnClickListener { SpecialAccess.requestForEnabled(this@LauncherActivity) } })
+        if (!SpecialAccess.notificationAccessGranted(this)) root.addView(Button(this).apply { text = "Let Jav see what's playing"; setOnClickListener { SpecialAccess.openNotificationAccess(this@LauncherActivity) } })
         if (!SpecialAccess.allFilesGranted()) root.addView(Button(this).apply { text = "All files access"; setOnClickListener { SpecialAccess.openAllFiles(this@LauncherActivity) } })
         text("What the proxy may do on this phone:", 15f)
         for (info in engine.capabilityInfo()) {

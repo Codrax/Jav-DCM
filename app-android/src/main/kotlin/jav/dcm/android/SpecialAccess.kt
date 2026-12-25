@@ -18,6 +18,9 @@ object SpecialAccess {
     fun openOverlay(a: Activity) = a.startActivity(
         Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${a.packageName}")))
 
+    fun notificationAccessGranted(a: Activity) = MediaInfo.granted(a)
+    fun openNotificationAccess(a: Activity) = a.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+
     const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
     /** What the app needs to work at all: LAN access (Android 17+) and its notification. */

@@ -37,6 +37,17 @@
                 android:value="Remote control of this device by the user's own voice assistant (encrypted link to their proxy server)" />
         </service>
 
+        <!-- Only so the owner can grant notification access: media.info reads the active media sessions. -->
+        <service
+            android:name=".MediaListener"
+            android:exported="true"
+            android:label="Jav: what's playing"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- Shizuku: optional, for shell-level actions (screenshots, input, installs, power). -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

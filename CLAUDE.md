@@ -49,6 +49,11 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
     from the LAN time out silently while localhost works. The activities ask for it first.
   - Notification: the ongoing one names the last action in both builds (the device-control rule: the
     owner can always see it).
+- `media.info` (what's playing): Linux `playerctl -a metadata`; Windows WinRT GlobalSystemMediaTransportControls
+  from PowerShell 5.1 (untested on Windows); Android MediaSessionManager, which only works for an enabled
+  notification listener: `MediaListener` exists just for that, and the owner grants notification access once.
+- Shizuku's remote Process throws IllegalArgumentException from exitValue() while running, which breaks
+  `Process.waitFor(timeout)`: ShizukuShell polls exitValue itself.
 - App ID `com.codrutsoft.jav.dcm`, same for debug and release.
 - Ports: device listens on **7730**, dials the CAP on **7721**.
 

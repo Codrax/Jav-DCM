@@ -142,11 +142,13 @@ fun desktopCapabilities(): List<Capability> = listOf(
             "key" to act { a ->
                 val key = a.str("key")
                 if (isWindows) {
-                    val vk = mapOf("play_pause" to 179, "next" to 176, "previous" to 177, "stop" to 178)[key] ?: throw ActionException("key: play_pause|next|previous|stop")
+                    // Windows has no separate play / pause key: both toggle.
+                    val vk = mapOf("play_pause" to 179, "play" to 179, "pause" to 179, "next" to 176, "previous" to 177, "stop" to 178)[key]
+                        ?: throw ActionException("key: play|pause|play_pause|next|previous|stop")
                     powershell("(New-Object -ComObject WScript.Shell).SendKeys([char]$vk)")
                 } else {
-                    val cmd = mapOf("play_pause" to "play-pause", "next" to "next", "previous" to "previous", "stop" to "stop")[key]
-                        ?: throw ActionException("key: play_pause|next|previous|stop")
+                    val cmd = mapOf("play_pause" to "play-pause", "play" to "play", "pause" to "pause", "next" to "next", "previous" to "previous", "stop" to "stop")[key]
+                        ?: throw ActionException("key: play|pause|play_pause|next|previous|stop")
                     execOk("playerctl", cmd)
                 }
                 result("key" to key)
@@ -168,6 +170,8 @@ fun desktopCapabilities(): List<Capability> = listOf(
                         "muted" to now.contains("MUTED"))
                 }
             },
+            // What's playing (MPRIS players on Linux, the system media controls on Windows).
+            "info" to act { _ -> mediaInfo() },
         )
     },
     object : Capability("process", "Processes", "Run commands as the user, list and stop processes") {
@@ -509,4 +513,53 @@ private suspend fun winWindow(op: String, args: JsonObject): JsonObject {
     val res = jav.link.LinkJson.parseToJsonElement(line) as JsonObject
     if (res["ok"].toString() != "true") throw ActionException(res["error"]?.toString()?.trim('"') ?: "window script failed")
     return res["data"] as? JsonObject ?: result()
+}
+
+// ---- media.info ------------------------------------------------------------------------------------
+
+private suspend fun mediaInfo(): JsonObject {
+    val players = if (isWindows) windowsMedia() else linuxMedia()
+    return result("players" to players, "playing" to players.firstOrNull { it["state"] == "playing" })
+}
+
+/** playerctl lists every MPRIS player (browsers, Spotify, mpv…). */
+private suspend fun linuxMedia(): List<Map<String, Any?>> {
+    if (!has("playerctl")) throw ActionException("needs playerctl")
+    val sep = "\u001f"
+    val fmt = listOf("playerName", "status", "artist", "title", "album", "position", "mpris:length").joinToString(sep) { "{{$it}}" }
+    val r = exec(listOf("playerctl", "-a", "metadata", "--format", fmt), 5_000)
+    if (r.exit != 0 && r.stdout.isBlank()) return emptyList()   // "No players found"
+    return r.stdout.lines().filter { it.contains(sep) }.map { line ->
+        val f = line.split(sep)
+        fun g(i: Int) = f.getOrNull(i)?.trim()?.ifEmpty { null }
+        mapOf(
+            "app" to g(0), "state" to g(1)?.lowercase(), "artist" to g(2), "title" to g(3), "album" to g(4),
+            "positionMs" to g(5)?.toLongOrNull()?.div(1000), "durationMs" to g(6)?.toLongOrNull()?.div(1000),
+        )
+    }
+}
+
+/** Windows.Media.Control (the media overlay's sessions) through WinRT from Windows PowerShell 5.1. Untested on Windows. */
+private suspend fun windowsMedia(): List<Map<String, Any?>> {
+    val script = """
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+${'$'}asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | ? { ${'$'}_.Name -eq 'AsTask' -and ${'$'}_.GetParameters().Count -eq 1 -and ${'$'}_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+function Await(${'$'}op, [Type]${'$'}t) { ${'$'}task = ${'$'}asTask.MakeGenericMethod(${'$'}t).Invoke(${'$'}null, @(${'$'}op)); ${'$'}task.Wait(-1) | Out-Null; ${'$'}task.Result }
+[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null
+${'$'}mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+${'$'}out = @()
+foreach (${'$'}s in ${'$'}mgr.GetSessions()) {
+  ${'$'}p = Await (${'$'}s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+  ${'$'}i = ${'$'}s.GetPlaybackInfo(); ${'$'}t = ${'$'}s.GetTimelineProperties()
+  ${'$'}out += [pscustomobject]@{ app = ${'$'}s.SourceAppUserModelId; state = ${'$'}i.PlaybackStatus.ToString().ToLower(); title = ${'$'}p.Title; artist = ${'$'}p.Artist; album = ${'$'}p.AlbumTitle;
+    positionMs = [long]${'$'}t.Position.TotalMilliseconds; durationMs = [long]${'$'}t.EndTime.TotalMilliseconds }
+}
+ConvertTo-Json -InputObject @(${'$'}out) -Compress
+""".trimIndent()
+    val r = exec(listOf("powershell", "-NoProfile", "-NonInteractive", "-Command", script), 15_000)
+    if (r.exit != 0) throw ActionException("media info: ${r.stderr.trim().take(300)}")
+    val arr = kotlinx.serialization.json.Json.parseToJsonElement(r.stdout.trim().ifEmpty { "[]" }) as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+    return arr.map { e ->
+        (e as JsonObject).mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.let { if (it.isString) it.content else it.content.toLongOrNull() } }
+    }
 }

@@ -161,7 +161,8 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     val code = when (a.str("key")) {
                         "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
                         "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS; "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
-                        else -> throw ActionException("key: play_pause|next|previous|stop")
+                        "play" -> KeyEvent.KEYCODE_MEDIA_PLAY; "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                        else -> throw ActionException("key: play|pause|play_pause|next|previous|stop")
                     }
                     audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
                     audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
@@ -179,6 +180,12 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                         audio.adjustStreamVolume(s, when (it) { "toggle" -> AudioManager.ADJUST_TOGGLE_MUTE; "true" -> AudioManager.ADJUST_MUTE; else -> AudioManager.ADJUST_UNMUTE }, 0)
                     }
                     result("level" to audio.getStreamVolume(s) * 100 / max, "muted" to audio.isStreamMute(s))
+                },
+                // What's playing: every media session (needs notification access, see MediaListener).
+                "info" to act { _ ->
+                    val players = MediaInfo.players(ctx)
+                    result("players" to players, "playing" to players.firstOrNull { it["state"] == "playing" },
+                        "volume" to audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
                 },
             )
         },

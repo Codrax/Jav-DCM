@@ -56,7 +56,7 @@ A device announces its **capabilities**: groups of actions the owner has enabled
 | `browser` | `open {url}` | default browser | Shizuku `am start`, else directly with "display over other apps", else a tap-to-open notification |
 | `launch` | `app {command}` / `open {path}` (desktop), `list {query?}` / `app {package}` (Android) | | |
 | `clipboard` | `get`, `set {text}` | wl-copy/wl-paste or AWT | set; get needs Shizuku |
-| `media` | `key {key: play_pause\|next\|previous\|stop}`, `volume {level?, change?, mute?}` | playerctl, wpctl / media keys | AudioManager |
+| `media` | `key {key: play\|pause\|play_pause\|next\|previous\|stop}`, `volume {level?, change?, mute?}`, `info` → `{players:[{app,state,title,artist,album,positionMs,durationMs}], playing}` | playerctl (MPRIS), wpctl / media keys + Windows.Media.Control (untested) | AudioManager; `info` needs notification access (MediaListener) |
 | `torch` | `set {on}` | – | flashlight |
 | `process` | `run {command, cwd?, stdin?, timeoutMs?}`, desktop also `list`, `kill {pid, force?}` | as the user | shell user with Shizuku, else app sandbox (`as` in the result) |
 | `filesystem` | `list`, `stat`, `read {path, maxBytes?}`, `write {path, text\|base64, append?}`, `mkdir`, `delete {recursive?}` | home = `~` | needs All files access (Shizuku can grant it) |

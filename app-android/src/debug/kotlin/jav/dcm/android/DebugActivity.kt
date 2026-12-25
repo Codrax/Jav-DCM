@@ -103,7 +103,10 @@ class DebugActivity : ComponentActivity() {
                     OutlinedButton(onClick = { SpecialAccess.openAllFiles(ctx) }) { Text(if (SpecialAccess.allFilesGranted()) "Files ✓" else "All files") }
                     OutlinedButton(onClick = { SpecialAccess.openOverlay(ctx) }) { Text(if (SpecialAccess.overlayGranted(ctx)) "Overlay ✓" else "Overlay") }
                 }
-                Text("\"Overlay\" (display over other apps) lets browser/launch open things directly without Shizuku.", fontSize = 11.sp, color = Color.Gray)
+                OutlinedButton(onClick = { SpecialAccess.openNotificationAccess(ctx) }) {
+                    Text(if (SpecialAccess.notificationAccessGranted(ctx)) "What's playing ✓" else "What's playing (notification access)")
+                }
+                Text("\"Overlay\" (display over other apps) lets browser/launch open things directly without Shizuku. Notification access lets media.info see what's playing.", fontSize = 11.sp, color = Color.Gray)
             }
         }
     }

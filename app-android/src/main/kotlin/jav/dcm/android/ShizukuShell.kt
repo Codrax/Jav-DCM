@@ -6,7 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import rikka.shizuku.Shizuku
-import java.util.concurrent.TimeUnit
 
 /**
  * Optional Shizuku: commands run as the shell user (uid 2000), or root if Shizuku was started with root.
@@ -64,10 +63,23 @@ suspend fun collect(p: Process, timeoutMs: Long, stdin: ByteArray? = null, maxOu
         }
     }.apply { start() }
     val tErr = Thread { runCatching { p.errorStream.bufferedReader().use { r -> r.forEachLine { if (err.length < 100_000) err.appendLine(it) } } } }.apply { start() }
-    val done = p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+    val done = waitFor(p, timeoutMs)
     if (!done) p.destroy()
     tIn.join(1_000); tOut.join(2_000); tErr.join(1_000)
     ProcResult(if (done) p.exitValue() else -1, out.toByteArray(), err.toString(), !done)
+}
+
+/**
+ * Process.waitFor(timeout) polls exitValue() and expects IllegalThreadStateException while it runs, but
+ * Shizuku's remote process throws IllegalArgumentException("process hasn't exited"): poll ourselves.
+ */
+private fun waitFor(p: Process, timeoutMs: Long): Boolean {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (true) {
+        try { p.exitValue(); return true } catch (_: RuntimeException) {}
+        if (System.currentTimeMillis() >= deadline) return false
+        Thread.sleep(20)
+    }
 }
 
 /** Runs a shell command through Shizuku; fails on a non-zero exit. */
