@@ -235,25 +235,27 @@ fun desktopCapabilities(): List<Capability> = listOf(
             "key" to act { a -> typeInput(text = null, keys = a.str("key"), delayMs = 12) },
         )
     },
-    object : Capability("window", "Windows", "List windows; focus, move to a virtual desktop, minimize, maximize, move/resize (KDE Plasma)") {
+    object : Capability("window", "Windows", "List windows; focus, minimize, maximize, move/resize; move to a virtual desktop (KDE only)") {
         override fun unavailableReason() = when {
-            isWindows -> "not on Windows yet"
-            System.getenv("XDG_CURRENT_DESKTOP")?.contains("KDE", true) != true -> "only KDE Plasma (KWin scripting) for now"
+            isWindows -> null
+            System.getenv("XDG_CURRENT_DESKTOP")?.contains("KDE", true) != true -> "only KDE Plasma and Windows for now"
             !has("qdbus6") && !has("qdbus") -> "needs qdbus6"
             else -> null
         }
         override val actions = mapOf(
-            "list" to act { _ -> kwin("result = {desktops: workspace.desktops.length, current: workspace.desktops.indexOf(workspace.currentDesktop) + 1, windows: workspace.windowList().filter(w => w.normalWindow).map(info)};", JsonObject(emptyMap())) },
-            "focus" to act { a -> kwin("var w = pick(); if (w.minimized) w.minimized = false; workspace.currentDesktop = w.desktops[0] || workspace.currentDesktop; workspace.activeWindow = w; result = info(w);", a) },
+            "list" to act { a -> if (isWindows) winWindow("list", a) else
+                kwin("result = {desktops: workspace.desktops.length, current: workspace.desktops.indexOf(workspace.currentDesktop) + 1, windows: workspace.windowList().filter(w => w.normalWindow).map(info)};", a) },
+            "focus" to act { a -> if (isWindows) winWindow("focus", a) else
+                kwin("var w = pick(); if (w.minimized) w.minimized = false; workspace.currentDesktop = w.desktops[0] || workspace.currentDesktop; workspace.activeWindow = w; result = info(w);", a) },
             "desktop" to act { a ->
-                val n = a.intOr("desktop", 0)
-                if (n < 1) throw ActionException("desktop: 1-based number")
+                if (isWindows) throw ActionException("moving windows between virtual desktops isn't supported on Windows: there's no public API for other apps' windows")
+                if (a.intOr("desktop", 0) < 1) throw ActionException("desktop: 1-based number")
                 kwin("var w = pick(); var d = workspace.desktops[A.desktop - 1]; if (!d) throw 'there are only ' + workspace.desktops.length + ' desktops'; " +
                     "w.desktops = [d]; if (A.follow) { workspace.currentDesktop = d; workspace.activeWindow = w; } result = info(w);", a)
             },
-            "minimize" to act { a -> kwin("var w = pick(); w.minimized = A.on !== false; result = info(w);", a) },
-            "maximize" to act { a -> kwin("var w = pick(); w.setMaximize(A.on !== false, A.on !== false); result = info(w);", a) },
-            "geometry" to act { a ->
+            "minimize" to act { a -> if (isWindows) winWindow("minimize", a) else kwin("var w = pick(); w.minimized = A.on !== false; result = info(w);", a) },
+            "maximize" to act { a -> if (isWindows) winWindow("maximize", a) else kwin("var w = pick(); w.setMaximize(A.on !== false, A.on !== false); result = info(w);", a) },
+            "geometry" to act { a -> if (isWindows) winWindow("geometry", a) else
                 kwin("var w = pick(); var g = w.frameGeometry; w.frameGeometry = {x: A.x !== undefined ? A.x : g.x, y: A.y !== undefined ? A.y : g.y, " +
                     "width: A.width !== undefined ? A.width : g.width, height: A.height !== undefined ? A.height : g.height}; result = info(w);", a)
             },
@@ -485,4 +487,26 @@ private suspend fun kwin(body: String, args: JsonObject): JsonObject {
         if (res["ok"].toString() != "true") throw ActionException(res["error"]?.toString()?.trim('"') ?: "KWin script failed")
         return when (val d = res["data"]) { is JsonObject -> d; else -> result("result" to d) }
     } finally { file.delete() }
+}
+
+// ---- Windows windows (Win32 through a bundled PowerShell script)
+
+private val windowsWindowScript: File by lazy {
+    Files.createTempFile("jav-dcm-window", ".ps1").toFile().apply {
+        deleteOnExit()
+        writeBytes(object {}.javaClass.getResourceAsStream("/jav/dcm/desktop/windows_window.ps1")!!.readBytes())
+    }
+}
+
+private suspend fun winWindow(op: String, args: JsonObject): JsonObject {
+    val req = kotlinx.serialization.json.buildJsonObject {
+        put("op", kotlinx.serialization.json.JsonPrimitive(op)); put("args", args)
+    }
+    val r = exec(listOf("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", windowsWindowScript.absolutePath),
+        30_000, stdin = req.toString().toByteArray())
+    val line = r.stdout.lines().lastOrNull { it.trim().startsWith("{") }
+        ?: throw ActionException("window script failed (${r.exit}): ${r.stderr.trim().take(300)}")
+    val res = jav.link.LinkJson.parseToJsonElement(line) as JsonObject
+    if (res["ok"].toString() != "true") throw ActionException(res["error"]?.toString()?.trim('"') ?: "window script failed")
+    return res["data"] as? JsonObject ?: result()
 }

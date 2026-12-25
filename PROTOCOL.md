@@ -62,7 +62,7 @@ A device announces its **capabilities**: groups of actions the owner has enabled
 | `filesystem` | `list`, `stat`, `read {path, maxBytes?}`, `write {path, text\|base64, append?}`, `mkdir`, `delete {recursive?}` | home = `~` | needs All files access (Shizuku can grant it) |
 | `screenshot` | `take {maxWidth?}` → PNG base64 | spectacle/grim/gnome-screenshot (Wayland), AWT (X11/Windows) | Shizuku `screencap` |
 | `input` | `text {text, delayMs?}`, `key {key: "ctrl+s"}` (Android also `tap {x,y}`, `swipe`) | Linux: temporary /dev/uinput keyboard (bundled python3 helper, US key positions), else ydotool/wtype/xdotool; Windows: SendKeys. Types into the focused window | Shizuku |
-| `window` | `list`, `focus {match\|id}`, `desktop {match\|id, desktop, follow?}`, `minimize {…, on?}`, `maximize {…, on?}`, `geometry {…, x?, y?, width?, height?}` | KDE Plasma (KWin scripts over D-Bus; result read back from the journal) | – |
+| `window` | `list`, `focus {match\|id}`, `desktop {match\|id, desktop, follow?}`, `minimize {…, on?}`, `maximize {…, on?}`, `geometry {…, x?, y?, width?, height?}` | KDE Plasma: KWin scripts over D-Bus (result read back from the journal). Windows: Win32 through a bundled PowerShell script; `desktop` is refused (no public API to move other apps' windows); `list` marks `otherDesktop` | – |
 | `lock` | `screen` | loginctl / LockWorkStation | Shizuku |
 | `poweroff`, `reboot` | `now` | systemctl / shutdown — **off by default** | Shizuku — **off by default** |
 | `services` **(admin)** | `list`, `status {name}`, `control {name, op: start\|stop\|restart\|enable\|disable}` | systemctl / sc — **off by default** | – |

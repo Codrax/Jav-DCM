@@ -57,6 +57,9 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   It types into whatever has focus: `window.focus` first.
 - `window` (KDE): KWin `loadScript`/`run` via qdbus6. The script `print()`s a marker + JSON, and the DCM
   reads it back with `journalctl --user -g <marker>`.
+- `window` on Windows: `windows_window.ps1` (resource; Add-Type Win32, written for Windows PowerShell 5.1 /
+  C# 5). **Untested on real Windows** (owner's call: written without a Windows test). Moving windows
+  between virtual desktops is left out: only undocumented, build-specific COM interfaces can do it.
 
 ## Next
 - Test services/packages under a real `sudo` (only tested with a uid-0 user namespace) and on Windows as admin. Windows media volume without SendKeys, a desktop tray icon as the visible indicator.
