@@ -14,6 +14,8 @@ import jav.dcm.strOrNull
 import jav.dcm.unb64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonObject
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
@@ -221,6 +223,42 @@ fun desktopCapabilities(): List<Capability> = listOf(
             result("format" to "png", "width" to png.second, "height" to png.third, "base64" to png.first.b64())
         })
     },
+    object : Capability("input", "Keyboard input", "Type text and press key combinations into the focused window") {
+        override fun unavailableReason() = when {
+            isWindows -> null
+            File("/dev/uinput").canWrite() && has("python3") -> null
+            has("ydotool") || (isWayland && has("wtype")) || (!isWayland && has("xdotool")) -> null
+            else -> "needs write access to /dev/uinput (input group, or run elevated) + python3, or ydotool / wtype / xdotool"
+        }
+        override val actions = mapOf(
+            "text" to act { a -> typeInput(text = a.str("text"), keys = null, delayMs = a.intOr("delayMs", 12)) },
+            "key" to act { a -> typeInput(text = null, keys = a.str("key"), delayMs = 12) },
+        )
+    },
+    object : Capability("window", "Windows", "List windows; focus, move to a virtual desktop, minimize, maximize, move/resize (KDE Plasma)") {
+        override fun unavailableReason() = when {
+            isWindows -> "not on Windows yet"
+            System.getenv("XDG_CURRENT_DESKTOP")?.contains("KDE", true) != true -> "only KDE Plasma (KWin scripting) for now"
+            !has("qdbus6") && !has("qdbus") -> "needs qdbus6"
+            else -> null
+        }
+        override val actions = mapOf(
+            "list" to act { _ -> kwin("result = {desktops: workspace.desktops.length, current: workspace.desktops.indexOf(workspace.currentDesktop) + 1, windows: workspace.windowList().filter(w => w.normalWindow).map(info)};", JsonObject(emptyMap())) },
+            "focus" to act { a -> kwin("var w = pick(); if (w.minimized) w.minimized = false; workspace.currentDesktop = w.desktops[0] || workspace.currentDesktop; workspace.activeWindow = w; result = info(w);", a) },
+            "desktop" to act { a ->
+                val n = a.intOr("desktop", 0)
+                if (n < 1) throw ActionException("desktop: 1-based number")
+                kwin("var w = pick(); var d = workspace.desktops[A.desktop - 1]; if (!d) throw 'there are only ' + workspace.desktops.length + ' desktops'; " +
+                    "w.desktops = [d]; if (A.follow) { workspace.currentDesktop = d; workspace.activeWindow = w; } result = info(w);", a)
+            },
+            "minimize" to act { a -> kwin("var w = pick(); w.minimized = A.on !== false; result = info(w);", a) },
+            "maximize" to act { a -> kwin("var w = pick(); w.setMaximize(A.on !== false, A.on !== false); result = info(w);", a) },
+            "geometry" to act { a ->
+                kwin("var w = pick(); var g = w.frameGeometry; w.frameGeometry = {x: A.x !== undefined ? A.x : g.x, y: A.y !== undefined ? A.y : g.y, " +
+                    "width: A.width !== undefined ? A.width : g.width, height: A.height !== undefined ? A.height : g.height}; result = info(w);", a)
+            },
+        )
+    },
     object : Capability("lock", "Lock screen", "Lock the session") {
         override val actions = mapOf("screen" to act { _ ->
             if (isWindows) execOk("rundll32.exe", "user32.dll,LockWorkStation") else execOk("loginctl", "lock-session")
@@ -363,3 +401,88 @@ private suspend fun pkgRun(op: String, names: List<String>): kotlinx.serializati
 
 private suspend fun execEnv(cmd: List<String>, env: Map<String, String>): ExecResult =
     if (env.isEmpty()) exec(cmd, 600_000) else exec(listOf("env") + env.map { "${it.key}=${it.value}" } + cmd, 600_000)
+
+// ---- keyboard input
+
+private val uinputScript: File by lazy {
+    Files.createTempFile("jav-dcm-keyboard", ".py").toFile().apply {
+        deleteOnExit()
+        writeBytes(object {}.javaClass.getResourceAsStream("/jav/dcm/desktop/uinput_keyboard.py")!!.readBytes())
+    }
+}
+
+/** "ctrl+s" → SendKeys "^s" (Windows). */
+private fun sendKeysCombo(combo: String): String {
+    val parts = combo.lowercase().split('+').map { it.trim() }
+    val mods = parts.dropLast(1).joinToString("") { when (it) { "ctrl" -> "^"; "shift" -> "+"; "alt" -> "%"; else -> throw ActionException("modifier: ctrl/shift/alt") } }
+    val k = parts.last()
+    val key = when { k.length == 1 -> k; k.matches(Regex("f\\d+")) -> "{${k.uppercase()}}"; else -> "{${k.uppercase()}}" }
+    return mods + key
+}
+
+private suspend fun typeInput(text: String?, keys: String?, delayMs: Int): kotlinx.serialization.json.JsonObject {
+    when {
+        isWindows -> {
+            val esc = { s: String -> s.replace(Regex("[+^%~(){}\\[\\]]")) { "{${it.value}}" }.replace("'", "''").replace("\n", "{ENTER}") }
+            val arg = if (text != null) esc(text) else sendKeysCombo(keys!!)
+            powershell("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('$arg')")
+        }
+        File("/dev/uinput").canWrite() && has("python3") -> {
+            val req = kotlinx.serialization.json.buildJsonObject {
+                if (text != null) put("text", kotlinx.serialization.json.JsonPrimitive(text))
+                if (keys != null) put("keys", kotlinx.serialization.json.JsonPrimitive(keys))
+                put("delay", kotlinx.serialization.json.JsonPrimitive(delayMs / 1000.0))
+            }
+            val r = exec(listOf("python3", "-I", uinputScript.absolutePath), 120_000, stdin = req.toString().toByteArray())
+            if (r.exit != 0) throw ActionException(r.stderr.trim().lines().lastOrNull() ?: "typing failed")
+        }
+        has("ydotool") -> if (text != null) execOk("ydotool", "type", text) else execOk("ydotool", "key", keys!!)
+        isWayland && has("wtype") -> if (text != null) execOk("wtype", text) else throw ActionException("key combos need ydotool or /dev/uinput")
+        has("xdotool") -> if (text != null) execOk("xdotool", "type", "--delay", "$delayMs", text) else execOk("xdotool", "key", keys!!)
+        else -> throw ActionException("no way to send input here")
+    }
+    return result("typed" to (text?.length ?: 0), "keys" to keys)
+}
+
+// ---- KDE windows (KWin scripting over D-Bus; the script prints its result to the journal with a marker)
+
+private val KWIN_PRELUDE = """
+function info(w) { return {id: String(w.internalId), app: String(w.resourceClass), title: String(w.caption),
+  desktops: w.desktops.map(function (d) { return workspace.desktops.indexOf(d) + 1; }), active: w === workspace.activeWindow,
+  minimized: w.minimized, x: w.frameGeometry.x, y: w.frameGeometry.y, width: w.frameGeometry.width, height: w.frameGeometry.height}; }
+function pick() {
+  var all = workspace.windowList().filter(function (w) { return w.normalWindow; });
+  if (A.id) { var byId = all.filter(function (w) { return String(w.internalId) === A.id; }); if (byId.length) return byId[0]; throw 'no window ' + A.id; }
+  var m = String(A.match || '').toLowerCase(); if (!m) throw 'give "match" (app or title text) or "id"';
+  var hit = all.filter(function (w) { return String(w.resourceClass).toLowerCase().indexOf(m) >= 0 || String(w.caption).toLowerCase().indexOf(m) >= 0; });
+  if (!hit.length) throw 'no window matches "' + A.match + '"';
+  return hit[0];
+}
+"""
+
+private suspend fun kwin(body: String, args: JsonObject): JsonObject {
+    val marker = "JAVDCM" + java.util.UUID.randomUUID().toString().replace("-", "")
+    val js = "var A = $args; var result = null;\n$KWIN_PRELUDE\ntry { $body print('$marker' + JSON.stringify({ok: true, data: result})); }\n" +
+        "catch (e) { print('$marker' + JSON.stringify({ok: false, error: String(e)})); }\n"
+    val file = Files.createTempFile("jav-kwin", ".js").toFile()
+    val qdbus = if (has("qdbus6")) "qdbus6" else "qdbus"
+    val since = java.time.LocalDateTime.now().minusSeconds(2).toString().replace('T', ' ').take(19)
+    try {
+        file.writeText(js)
+        val load = exec(listOf(qdbus, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", file.absolutePath, marker), 10_000)
+        val id = load.stdout.trim().toIntOrNull() ?: throw ActionException("KWin refused the script: ${load.stderr.trim()}")
+        exec(listOf(qdbus, "org.kde.KWin", "/Scripting/Script$id", "org.kde.kwin.Script.run"), 10_000)
+        var line: String? = null
+        for (i in 0 until 20) {
+            delay(100)
+            line = exec(listOf("journalctl", "--user", "--since", since, "-o", "cat", "--no-pager", "-g", marker), 10_000)
+                .stdout.lines().lastOrNull { it.contains(marker) }
+            if (line != null) break
+        }
+        exec(listOf(qdbus, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", marker), 10_000)
+        line ?: throw ActionException("KWin ran the script but its result wasn't found in the journal")
+        val res = jav.link.LinkJson.parseToJsonElement(line.substringAfter(marker)) as JsonObject
+        if (res["ok"].toString() != "true") throw ActionException(res["error"]?.toString()?.trim('"') ?: "KWin script failed")
+        return when (val d = res["data"]) { is JsonObject -> d; else -> result("result" to d) }
+    } finally { file.delete() }
+}

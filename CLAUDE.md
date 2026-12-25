@@ -52,6 +52,12 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - App ID `com.codrutsoft.jav.dcm`, same for debug and release.
 - Ports: device listens on **7730**, dials the CAP on **7721**.
 
+- Desktop input on Wayland: no portal or tool needed if the user can write /dev/uinput (systemd uaccess ACL
+  on desktop sessions). `uinput_keyboard.py` (resource, stdlib only) makes a keyboard, types, removes it.
+  It types into whatever has focus: `window.focus` first.
+- `window` (KDE): KWin `loadScript`/`run` via qdbus6. The script `print()`s a marker + JSON, and the DCM
+  reads it back with `journalctl --user -g <marker>`.
+
 ## Next
 - Test services/packages under a real `sudo` (only tested with a uid-0 user namespace) and on Windows as admin. Windows media volume without SendKeys, a desktop tray icon as the visible indicator.
 - Shizuku: verify screenshot/input/install on the S23 (needs the owner to allow the app in Shizuku).

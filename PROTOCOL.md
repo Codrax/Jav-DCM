@@ -61,7 +61,8 @@ A device announces its **capabilities**: groups of actions the owner has enabled
 | `process` | `run {command, cwd?, stdin?, timeoutMs?}`, desktop also `list`, `kill {pid, force?}` | as the user | shell user with Shizuku, else app sandbox (`as` in the result) |
 | `filesystem` | `list`, `stat`, `read {path, maxBytes?}`, `write {path, text\|base64, append?}`, `mkdir`, `delete {recursive?}` | home = `~` | needs All files access (Shizuku can grant it) |
 | `screenshot` | `take {maxWidth?}` → PNG base64 | spectacle/grim/gnome-screenshot (Wayland), AWT (X11/Windows) | Shizuku `screencap` |
-| `input` | `tap {x,y}`, `swipe`, `text {text}`, `key {key}` | – | Shizuku |
+| `input` | `text {text, delayMs?}`, `key {key: "ctrl+s"}` (Android also `tap {x,y}`, `swipe`) | Linux: temporary /dev/uinput keyboard (bundled python3 helper, US key positions), else ydotool/wtype/xdotool; Windows: SendKeys. Types into the focused window | Shizuku |
+| `window` | `list`, `focus {match\|id}`, `desktop {match\|id, desktop, follow?}`, `minimize {…, on?}`, `maximize {…, on?}`, `geometry {…, x?, y?, width?, height?}` | KDE Plasma (KWin scripts over D-Bus; result read back from the journal) | – |
 | `lock` | `screen` | loginctl / LockWorkStation | Shizuku |
 | `poweroff`, `reboot` | `now` | systemctl / shutdown — **off by default** | Shizuku — **off by default** |
 | `services` **(admin)** | `list`, `status {name}`, `control {name, op: start\|stop\|restart\|enable\|disable}` | systemctl / sc — **off by default** | – |
