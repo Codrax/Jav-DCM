@@ -20,6 +20,42 @@ object DcmHolder {
     private var engine: DcmEngine? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     fun launch(block: suspend CoroutineScope.() -> Unit) = scope.launch(block = block)
+    /** After every action the proxy ran (the host refreshes its notification: the visible sign of what was done). */
+    @Volatile var onAction: (Context) -> Unit = {}
+
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var shizukuListener: rikka.shizuku.Shizuku.OnRequestPermissionResultListener? = null
+    private var binderListener: rikka.shizuku.Shizuku.OnBinderReceivedListener? = null
+
+    /** Called by the host's foreground service: links to the proxy and stays reachable with the screen off. */
+    @Synchronized
+    fun startLinked(context: Context) {
+        val ctx = context.applicationContext
+        if (wakeLock != null) return
+        wifiLock = ctx.getSystemService(android.net.wifi.WifiManager::class.java)
+            .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "jav:dcm").apply { acquire() }
+        wakeLock = ctx.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jav:dcm").apply { acquire() }
+        shizukuListener = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { _, _ -> engine(ctx).capabilitiesChanged() }
+        binderListener = rikka.shizuku.Shizuku.OnBinderReceivedListener { engine(ctx).capabilitiesChanged() }
+        runCatching { rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuListener!!) }
+        runCatching { rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(binderListener!!) }
+        engine(ctx).apply {
+            start()
+            if (!SpecialAccess.localNetworkGranted(ctx))
+                log(jav.dcm.LogLevel.WARN, "No local network access (Android 17+): the proxy can't reach this phone on the LAN. Open the app to allow it.")
+        }
+    }
+
+    @Synchronized
+    fun stopLinked(context: Context) {
+        engine(context).stop()
+        shizukuListener?.let { runCatching { rikka.shizuku.Shizuku.removeRequestPermissionResultListener(it) } }
+        binderListener?.let { runCatching { rikka.shizuku.Shizuku.removeBinderReceivedListener(it) } }
+        wifiLock?.release(); wakeLock?.release()
+        wifiLock = null; wakeLock = null; shizukuListener = null; binderListener = null
+    }
 
     private fun prefs(ctx: Context): SharedPreferences = ctx.applicationContext.getSharedPreferences("dcm", Context.MODE_PRIVATE)
 
@@ -40,7 +76,7 @@ object DcmHolder {
         return DcmEngine(
             config, identity, "android", androidCapabilities(ctx),
             saveConfig = { save(ctx, it) },
-            onAction = { DcmService.refreshNotification(ctx) },
+            onAction = { onAction(ctx) },
             // Shizuku started with root: shell actions (process.run etc.) run as root.
             elevated = { shizukuEnabled(ctx) && ShizukuShell.isRoot() },
         ).also { engine = it }

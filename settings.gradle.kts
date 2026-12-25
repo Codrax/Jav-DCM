@@ -19,4 +19,4 @@ dependencyResolutionManagement {
     }
 }
 
-include(":link", ":core", ":debug-ui", ":app-desktop", ":app-android")
+include(":link", ":core", ":debug-ui", ":app-desktop", ":app-android", ":android-host")

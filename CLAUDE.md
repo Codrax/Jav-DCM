@@ -77,3 +77,4 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - Test services/packages under a real `sudo` (only tested with a uid-0 user namespace) and on Windows as admin. Windows media volume without SendKeys, a desktop tray icon as the visible indicator.
 - Shizuku: verify screenshot/input/install on the S23 (needs the owner to allow the app in Shizuku).
 - Per-device keys rotate? E2E client↔device (planned in ../CLAUDE.md) would sit on top of this link.
+- `android-host/` (Android library): the engine holder and platform pieces, used by app-android and by the Javy app (`../Jav-Javy`). Group id `jav.dcm`.

@@ -6,31 +6,16 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.WifiManager
 import android.os.IBinder
-import android.os.PowerManager
-import rikka.shizuku.Shizuku
 
 /** Foreground service: keeps the link to the proxy and its listener alive. */
 class DcmService : Service() {
-    private var wifiLock: WifiManager.WifiLock? = null
-    private var wakeLock: PowerManager.WakeLock? = null
-    private val shizukuListener = Shizuku.OnRequestPermissionResultListener { _, _ -> DcmHolder.engine(this).capabilitiesChanged() }
-    private val binderListener = Shizuku.OnBinderReceivedListener { DcmHolder.engine(this).capabilitiesChanged() }
 
     override fun onCreate() {
         super.onCreate()
         startForeground(NOTIFICATION_ID, notification(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        // Stay reachable with the screen off: the proxy may connect at any time.
-        wifiLock = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "jav:dcm").apply { acquire() }
-        wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "jav:dcm").apply { acquire() }
-        runCatching { Shizuku.addRequestPermissionResultListener(shizukuListener) }
-        runCatching { Shizuku.addBinderReceivedListenerSticky(binderListener) }
-        DcmHolder.engine(this).apply {
-            start()
-            if (!SpecialAccess.localNetworkGranted(this@DcmService))
-                log(jav.dcm.LogLevel.WARN, "No local network access (Android 17+): the proxy can't reach this phone on the LAN. Open the app to allow it.")
-        }
+        DcmHolder.onAction = { refreshNotification(it) }
+        DcmHolder.startLinked(this)
         running = true
     }
 
@@ -41,10 +26,7 @@ class DcmService : Service() {
 
     override fun onDestroy() {
         running = false
-        DcmHolder.engine(this).stop()
-        runCatching { Shizuku.removeRequestPermissionResultListener(shizukuListener) }
-        runCatching { Shizuku.removeBinderReceivedListener(binderListener) }
-        wifiLock?.release(); wakeLock?.release()
+        DcmHolder.stopLinked(this)
         super.onDestroy()
     }
 

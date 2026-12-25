@@ -43,7 +43,7 @@ android {
 kotlin { jvmToolchain(21) }
 
 dependencies {
-    implementation(project(":core"))
+    implementation(project(":android-host"))
     implementation(libs.androidx.core)
     implementation(libs.coroutines.android)
     implementation(libs.shizuku.api)
