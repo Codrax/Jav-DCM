@@ -77,6 +77,7 @@ fun desktopCapabilities(): List<Capability> = listOf(
                 "memoryTotal" to os?.totalMemorySize, "memoryFree" to os?.freeMemorySize, "battery" to battery,
                 "uptimeSeconds" to if (isWindows) null else File("/proc/uptime").readText().substringBefore(' ').toDouble().toLong(),
                 "desktop" to (System.getenv("XDG_CURRENT_DESKTOP") ?: if (isWindows) "windows" else null),
+                "elevated" to isElevated,
             )
         })
     },
@@ -238,9 +239,47 @@ fun desktopCapabilities(): List<Capability> = listOf(
             result("rebooting" to true)
         })
     },
-    object : Capability("root", "Root / admin", "Run commands with administrator rights", enabledByDefault = false) {
-        override fun unavailableReason() = "not supported on desktop yet (would need sudo / UAC prompts)"
-        override val actions = emptyMap<String, jav.dcm.Action>()
+    // ---- administrative: only when the DCM runs elevated (sudo / root / "Run as administrator")
+    object : Capability("services", "System services", "List, start, stop, restart, enable and disable services (systemd / Windows services)",
+        enabledByDefault = false, requiresElevation = true) {
+        override val actions = mapOf(
+            "list" to act { _ ->
+                val r = if (isWindows) exec(listOf("powershell", "-NoProfile", "-Command", "Get-Service | ForEach-Object { \"\$(\$_.Name)`t\$(\$_.Status)`t\$(\$_.DisplayName)\" }"), 30_000)
+                        else exec(listOf("systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"), 30_000)
+                if (r.exit != 0) throw ActionException("listing services failed: ${r.stderr.trim().take(300)}")
+                val rows = r.stdout.lines().filter { it.isNotBlank() }.map { l ->
+                    if (isWindows) l.split('\t').let { mapOf("name" to it[0], "state" to it.getOrNull(1), "description" to it.getOrNull(2)) }
+                    else l.trim().split(Regex("\\s+"), limit = 5).let { mapOf("name" to it[0], "state" to it.getOrNull(3), "description" to it.getOrNull(4)) }
+                }
+                result("services" to rows)
+            },
+            "status" to act { a ->
+                val name = serviceName(a.str("name"))
+                val r = if (isWindows) exec(listOf("sc", "query", name), 15_000) else exec(listOf("systemctl", "status", "--no-pager", "-n", "20", name), 15_000)
+                result("name" to name, "exit" to r.exit, "output" to r.stdout.ifBlank { r.stderr })
+            },
+            "control" to act { a ->
+                val name = serviceName(a.str("name"))
+                val op = a.str("op")
+                if (op !in setOf("start", "stop", "restart", "enable", "disable")) throw ActionException("op: start|stop|restart|enable|disable")
+                if (isWindows) when (op) {
+                    "start", "stop" -> execOk("sc", op, name)
+                    "restart" -> powershell("Restart-Service -Name '$name' -Force")
+                    "enable" -> execOk("sc", "config", name, "start=", "auto")
+                    "disable" -> execOk("sc", "config", name, "start=", "disabled")
+                } else execOk("systemctl", op, name)
+                result("name" to name, "op" to op, "done" to true)
+            },
+        )
+    },
+    object : Capability("packages", "Software packages", "Install, remove and upgrade system packages (pacman / apt / dnf / zypper / winget)",
+        enabledByDefault = false, requiresElevation = true) {
+        override fun unavailableReason() = if (packageManager() == null) "no supported package manager" else null
+        override val actions = mapOf(
+            "install" to act { a -> pkgRun("install", packageNames(a)) },
+            "remove" to act { a -> pkgRun("remove", packageNames(a)) },
+            "upgrade" to act { _ -> pkgRun("upgrade", emptyList()) },
+        )
     },
 )
 
@@ -269,3 +308,58 @@ fun encodePng(src: BufferedImage, maxWidth: Int): Triple<ByteArray, Int, Int> {
     ImageIO.write(img, "png", out)
     return Triple(out.toByteArray(), img.width, img.height)
 }
+
+// ---- elevation
+
+/** True if this process runs as root (Linux/macOS) or with administrator rights (Windows). */
+val isElevated: Boolean by lazy {
+    if (isWindows) runCatching {
+        ProcessBuilder("net", "session").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0
+    }.getOrDefault(false)
+    else runCatching {
+        File("/proc/self/status").readLines().first { it.startsWith("Uid:") }.split(Regex("\\s+"))[2] == "0"   // effective uid
+    }.getOrElse { System.getProperty("user.name") == "root" }
+}
+
+private fun serviceName(n: String): String {
+    if (!Regex("[A-Za-z0-9@._:-]+").matches(n)) throw ActionException("bad service name")
+    return n
+}
+
+private fun packageNames(a: kotlinx.serialization.json.JsonObject): List<String> {
+    val names = (a["packages"] as? kotlinx.serialization.json.JsonArray)?.map { it.toString().trim('"') } ?: listOf(a.str("package"))
+    names.forEach { if (!Regex("[A-Za-z0-9@._+:-]+").matches(it)) throw ActionException("bad package name: $it") }
+    return names
+}
+
+private fun packageManager(): String? = when {
+    isWindows -> "winget"   // assumed present on Windows 10/11
+    has("pacman") -> "pacman"
+    has("apt-get") -> "apt-get"
+    has("dnf") -> "dnf"
+    has("zypper") -> "zypper"
+    else -> null
+}
+
+private suspend fun pkgRun(op: String, names: List<String>): kotlinx.serialization.json.JsonObject {
+    val pm = packageManager() ?: throw ActionException("no supported package manager")
+    val cmd: List<String> = when (pm) {
+        "pacman" -> when (op) { "install" -> listOf("pacman", "-S", "--noconfirm", "--needed"); "remove" -> listOf("pacman", "-R", "--noconfirm"); else -> listOf("pacman", "-Syu", "--noconfirm") }
+        "apt-get" -> when (op) { "install" -> listOf("apt-get", "install", "-y"); "remove" -> listOf("apt-get", "remove", "-y"); else -> listOf("sh", "-c", "apt-get update && apt-get upgrade -y") }
+        "dnf" -> when (op) { "install" -> listOf("dnf", "install", "-y"); "remove" -> listOf("dnf", "remove", "-y"); else -> listOf("dnf", "upgrade", "-y") }
+        "zypper" -> when (op) { "install" -> listOf("zypper", "-n", "install"); "remove" -> listOf("zypper", "-n", "remove"); else -> listOf("zypper", "-n", "update") }
+        else -> when (op) {
+            "install" -> listOf("winget", "install", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--id")
+            "remove" -> listOf("winget", "uninstall", "--silent", "--id")
+            else -> listOf("winget", "upgrade", "--all", "--silent", "--accept-package-agreements", "--accept-source-agreements")
+        }
+    }
+    val env = if (pm == "apt-get") mapOf("DEBIAN_FRONTEND" to "noninteractive") else emptyMap()
+    val outputs = if (pm == "winget" && names.size > 1) names.map { exec(cmd + it, 600_000) } else listOf(execEnv(cmd + names, env))
+    val failed = outputs.firstOrNull { it.exit != 0 }
+    return result("manager" to pm, "op" to op, "packages" to names, "ok" to (failed == null),
+        "output" to outputs.joinToString("\n") { (it.stdout + it.stderr).takeLast(4000) })
+}
+
+private suspend fun execEnv(cmd: List<String>, env: Map<String, String>): ExecResult =
+    if (env.isEmpty()) exec(cmd, 600_000) else exec(listOf("env") + env.map { "${it.key}=${it.value}" } + cmd, 600_000)

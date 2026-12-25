@@ -64,11 +64,25 @@ A device announces its **capabilities**: groups of actions the owner has enabled
 | `input` | `tap {x,y}`, `swipe`, `text {text}`, `key {key}` | – | Shizuku |
 | `lock` | `screen` | loginctl / LockWorkStation | Shizuku |
 | `poweroff`, `reboot` | `now` | systemctl / shutdown — **off by default** | Shizuku — **off by default** |
-| `root` | `run {command}` | not yet | Shizuku running as root — **off by default** |
+| `services` **(admin)** | `list`, `status {name}`, `control {name, op: start\|stop\|restart\|enable\|disable}` | systemctl / sc — **off by default** | – |
+| `packages` **(admin)** | `install {package\|packages[]}`, `remove {…}`, `upgrade` | pacman / apt-get / dnf / zypper / winget — **off by default** | – |
 | `android-install` | `apk {base64\|path}`, `uninstall {package}` | – | Shizuku `pm` — **off by default** |
 | `android-contacts` | `search {query?, limit?}` | – | READ_CONTACTS — **off by default** |
 | `android-call` | `dial {number}`, `end` | – | CALL_PHONE — **off by default** |
 | `android-message` | `send {to, text}`, `list {box?, limit?}` | – | SMS — **off by default** |
+
+### Elevation (no "root" capability)
+There is no root capability. Rights come from how the DCM was started:
+- **Started elevated** (desktop: `sudo` / root, or "Run as administrator" on Windows; Android: Shizuku running
+  as root): every action runs with those rights, and the **admin** capabilities (`services`, `packages`)
+  become available.
+- **Not elevated:** admin capabilities report `needs the DCM to run elevated` and refuse.
+
+The `capabilities` action returns `elevated: true|false` and marks admin capabilities with `admin: true`.
+`info.get` includes `elevated` too. Under `sudo`, the DCM uses the invoking user's
+`~/.config/jav-dcm` (same uuid, key and TLS identity) and gives the files back to that user.
+Root has no access to the user's desktop session, so notifications and the clipboard may not work while
+elevated.
 
 Every action the proxy runs is logged on the device. Desktop: `dcm-actions.log`, with arguments only,
 never results. Android: the ongoing notification names the last action, and the debug UI lists them.

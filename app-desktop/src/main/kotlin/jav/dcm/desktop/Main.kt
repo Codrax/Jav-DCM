@@ -46,15 +46,18 @@ fun main(args: Array<String>) {
         config = config.copy(proxyHost = p.substringBefore(':'), proxyPort = p.substringAfter(':', "").toIntOrNull() ?: config.proxyPort)
     }
     if (created) DcmConfigFile.save(confFile, config, caps)
+    sudoOwn(dir, confFile)
 
     if ("pairing" in opts) { print(config.proxyEntry()); return }
 
     val identity = TlsIdentity.loadOrCreate(File(dir, "dcm-tls.p12"), "jav-dcm ${config.uuid}")
-    val auditLog = File(dir, "dcm-actions.log")
+    val auditLog = File(dir, "dcm-actions.log").apply { if (!exists()) createNewFile() }
+    sudoOwn(File(dir, "dcm-tls.p12"), auditLog)
     val engine = DcmEngine(
         config, identity, if (isWindows) "windows" else "linux", caps,
         saveConfig = { DcmConfigFile.save(confFile, it, caps) },
         // Audit trail of everything the proxy made this device do (on disk; arguments only, never results).
+        elevated = { isElevated },
         onAction = { r -> runCatching { auditLog.appendText("${java.time.Instant.ofEpochMilli(r.time)}\t${if (r.ok) "ok" else "ERR"}\t${r.action}\t${r.args}\t${r.error ?: ""}\n") } },
     )
     if (created) {
@@ -94,7 +97,27 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun defaultDir(): String =
+/**
+ * Under sudo, use the invoking user's folder (same uuid/key/TLS identity: the same device, just elevated),
+ * and give the files back to that user so a normal run can still read them.
+ */
+private fun defaultDir(): String {
+    val sudoUser = System.getenv("SUDO_USER")?.takeIf { !isWindows && it.isNotBlank() && it != "root" }
+    if (sudoUser != null) {
+        val home = runCatching { File("/etc/passwd").readLines().first { it.startsWith("$sudoUser:") }.split(':')[5] }.getOrNull()
+        if (home != null) return "$home/.config/jav-dcm"
+    }
+    return userDir()
+}
+
+private fun sudoOwn(vararg files: File) {
+    val uid = System.getenv("SUDO_UID") ?: return
+    val gid = System.getenv("SUDO_GID") ?: uid
+    if (isWindows || !isElevated) return
+    runCatching { ProcessBuilder(listOf("chown", "$uid:$gid") + files.filter { it.exists() }.map { it.absolutePath }).start().waitFor() }
+}
+
+private fun userDir(): String =
     if (isWindows) (System.getenv("APPDATA") ?: System.getProperty("user.home")) + "\\jav-dcm"
     else (System.getenv("XDG_CONFIG_HOME")?.ifBlank { null } ?: (System.getProperty("user.home") + "/.config")) + "/jav-dcm"
 

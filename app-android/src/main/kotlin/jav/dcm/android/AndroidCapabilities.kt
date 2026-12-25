@@ -241,13 +241,6 @@ fun androidCapabilities(ctx: Context): List<Capability> {
         object : AndroidCapability(ctx, "reboot", "Reboot", "Restart the phone", enabledByDefault = false, needsShizuku = true) {
             override val actions = mapOf("now" to act { _ -> shizuku("svc power reboot"); result("rebooting" to true) })
         },
-        object : AndroidCapability(ctx, "root", "Root", "Run commands as root (Shizuku started with root)", enabledByDefault = false, needsShizuku = true) {
-            override fun extraReason() = if (!ShizukuShell.isRoot()) "Shizuku runs as shell, not root" else null
-            override val actions = mapOf("run" to act { a ->
-                val r = collect(ShizukuShell.process(a.str("command")), a.longOr("timeoutMs", 60_000), maxOut = 1 shl 20)
-                result("exit" to r.exit, "stdout" to r.text, "stderr" to r.stderr, "timedOut" to r.timedOut)
-            })
-        },
         // ---- Android-only
         object : AndroidCapability(ctx, "android-install", "Install apps", "Install and uninstall APKs", enabledByDefault = false, needsShizuku = true) {
             override val actions = mapOf(

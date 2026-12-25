@@ -63,6 +63,11 @@ class DcmEngine(
     private val saveConfig: (DcmConfig) -> Unit = {},
     /** Called after every action (Android updates its notification). */
     private val onAction: (ActionRecord) -> Unit = {},
+    /**
+     * True when the DCM runs elevated (desktop: sudo/root or Windows administrator; Android: Shizuku as root).
+     * Elevated, the [Capability.requiresElevation] capabilities become available and everything runs with those rights.
+     */
+    val elevated: () -> Boolean = { false },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val caps = capabilities.associateBy { it.id }
@@ -87,10 +92,14 @@ class DcmEngine(
     private var listener: ServerSocket? = null
     private var jobs = mutableListOf<Job>()
 
+    private fun reasonFor(c: Capability): String? =
+        if (c.requiresElevation && !elevated()) "needs the DCM to run elevated (sudo / root / administrator)"
+        else runCatching { c.unavailableReason() }.getOrElse { it.message }
+
     fun capabilityInfo(): List<CapabilityInfo> = allCapabilities.map { c ->
-        val reason = runCatching { c.unavailableReason() }.getOrElse { it.message }
+        val reason = reasonFor(c)
         CapabilityInfo(c.id, c.title, c.description, c.actions.keys.map { "${c.id}.$it" }.sorted(),
-            enabled = _config.value.isEnabled(c), available = reason == null, reason = reason)
+            enabled = _config.value.isEnabled(c), available = reason == null, reason = reason, admin = c.requiresElevation)
     }
 
     /** What the device announces: enabled and usable right now. */
@@ -101,6 +110,7 @@ class DcmEngine(
     fun start() {
         val c = _config.value
         log(LogLevel.INFO, "Device ${c.name} · ${c.uuid} · TLS ${identity.fingerprint.take(23)}…")
+        if (elevated()) log(LogLevel.WARN, "Running ELEVATED: administrative capabilities are available")
         log(LogLevel.INFO, "Capabilities on: ${activeCapabilities().joinToString()}")
         if (c.listenPort > 0) jobs += scope.launch(Dispatchers.IO) { listenLoop(c.listenHost, c.listenPort) }
         if (c.proxyHost.isNotBlank()) jobs += scope.launch { dialLoop(c.proxyHost, c.proxyPort) }
@@ -234,6 +244,7 @@ class DcmEngine(
         if (action == "capabilities") {
             return buildJsonObject {
                 put("platform", JsonPrimitive(platform))
+                put("elevated", JsonPrimitive(elevated()))
                 put("active", JsonArray(activeCapabilities().map(::JsonPrimitive)))
                 put("all", jav.link.LinkJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(CapabilityInfo.serializer()), capabilityInfo()))
             }
@@ -242,7 +253,7 @@ class DcmEngine(
         val verb = action.substringAfter('.', "")
         val cap = caps[capId] ?: throw ActionException("unknown capability \"$capId\" (see the \"capabilities\" action)")
         if (!_config.value.isEnabled(cap)) throw ActionException("capability \"$capId\" is turned off on this device")
-        cap.unavailableReason()?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
+        reasonFor(cap)?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
         val fn = cap.actions[verb] ?: throw ActionException("\"$capId\" has no action \"$verb\" (has: ${cap.actions.keys.joinToString()})")
         return withTimeout(args.longOr("timeoutMs", 60_000L) + 5_000L) { fn(args) }
     }

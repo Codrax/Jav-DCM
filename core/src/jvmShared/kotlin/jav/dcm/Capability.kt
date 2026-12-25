@@ -24,8 +24,10 @@ abstract class Capability(
     val id: String,
     val title: String,
     val description: String,
-    /** Off unless the owner turns it on (power, calls, messages, installs, root…). */
+    /** Off unless the owner turns it on (power, calls, messages, installs…). */
     val enabledByDefault: Boolean = true,
+    /** Only usable when the DCM itself runs elevated (sudo / root / Windows administrator). */
+    val requiresElevation: Boolean = false,
 ) {
     /** verb → implementation. */
     abstract val actions: Map<String, Action>
@@ -46,6 +48,8 @@ data class CapabilityInfo(
     val enabled: Boolean,
     val available: Boolean,
     val reason: String? = null,
+    /** Needs the DCM to run elevated. */
+    val admin: Boolean = false,
 )
 
 // ---- small helpers for action arguments and results

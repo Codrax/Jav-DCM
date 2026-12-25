@@ -139,6 +139,7 @@ private fun PairingCard(engine: DcmEngine) {
             }
             Kv("TLS", engine.identity.fingerprint.take(47) + "…")
             Kv("platform", engine.platform)
+            if (engine.elevated()) Kv("rights", "ELEVATED (admin capabilities available)", Warn) else Kv("rights", "user (run with sudo / as administrator for admin capabilities)")
         }
     }
 }
@@ -178,6 +179,7 @@ private fun CapRow(c: CapabilityInfo, onToggle: (Boolean) -> Unit) {
                     Text(c.title, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.width(8.dp))
                     Text(c.id, fontSize = 11.sp, color = Color.Gray, fontFamily = FontFamily.Monospace)
+                    if (c.admin) { Spacer(Modifier.width(6.dp)); Text("ADMIN", fontSize = 10.sp, color = Warn, fontWeight = FontWeight.Bold) }
                 }
                 Text(c.description, fontSize = 12.sp, color = Color.LightGray)
                 if (!c.available) Text("unavailable: ${c.reason}", fontSize = 12.sp, color = Warn)

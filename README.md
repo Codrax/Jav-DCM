@@ -9,8 +9,9 @@ optional **Shizuku** for shell-level actions), servers.
 - **No setup needed on the device.** On first start it makes up its uuid and key and shows the block to
   paste into the proxy's `cap.conf`. Add `host=` there and the proxy connects to the device.
 - **Capabilities** the owner turns on or off, announced to the proxy: `filesystem`, `process`, `browser`,
-  `launch`, `poweroff`, `reboot`, `root`, … plus `android-install`, `android-contacts`, `android-call`,
+  `launch`, `poweroff`, `reboot`, … plus `android-install`, `android-contacts`, `android-call`,
   `android-message` on phones. Risky ones are off by default.
+- **Run it elevated** (`sudo`, or as administrator) and the admin capabilities (`services`, `packages`) unlock.
 - Realtime debug UI in debug builds: Dashboard / Settings / Logs.
 
 ![debug UI](docs/debug-ui.png)

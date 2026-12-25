@@ -34,7 +34,10 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   is the only place a device has to be registered. `proxy_host` is only for devices that dial out
   (behind NAT, roaming phones).
 - Capabilities: an owner switch (config/app) AND available (tools present, permission, Shizuku). Only
-  those are announced. poweroff/reboot/root/android-* default to off.
+  those are announced. poweroff/reboot/services/packages/android-* default to off.
+- **No root capability** (owner's call). Elevation comes from how the DCM runs: sudo/root/Windows admin
+  (Android: Shizuku as root) → `DcmEngine.elevated` → `requiresElevation` capabilities (services, packages)
+  become available. Under sudo the user's config dir is reused and chowned back.
 - Add a capability: subclass `Capability` (desktop) or `AndroidCapability` (permissions, needsShizuku), name
   actions `cap.verb`, use `act { }` for the suspend lambdas, and add it to PROTOCOL.md.
 - Android:
@@ -50,6 +53,6 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - Ports: device listens on **7730**, dials the CAP on **7721**.
 
 ## Next
-- Desktop `root` (sudo/UAC prompts), Windows media volume without SendKeys, a desktop tray icon as the visible indicator.
+- Test services/packages under a real `sudo` (only tested with a uid-0 user namespace) and on Windows as admin. Windows media volume without SendKeys, a desktop tray icon as the visible indicator.
 - Shizuku: verify screenshot/input/install on the S23 (needs the owner to allow the app in Shizuku).
 - Per-device keys rotate? E2E client↔device (planned in ../CLAUDE.md) would sit on top of this link.

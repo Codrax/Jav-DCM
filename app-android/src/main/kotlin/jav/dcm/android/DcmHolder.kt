@@ -41,6 +41,8 @@ object DcmHolder {
             config, identity, "android", androidCapabilities(ctx),
             saveConfig = { save(ctx, it) },
             onAction = { DcmService.refreshNotification(ctx) },
+            // Shizuku started with root: shell actions (process.run etc.) run as root.
+            elevated = { shizukuEnabled(ctx) && ShizukuShell.isRoot() },
         ).also { engine = it }
     }
 
