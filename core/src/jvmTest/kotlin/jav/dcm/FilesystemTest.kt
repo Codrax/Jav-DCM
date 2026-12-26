@@ -28,7 +28,23 @@ class FilesystemTest {
         home.deleteRecursively(); Unit
     }
 
-    @Test fun downloadsMeansTheFolderThatExists() = runBlocking {
+    // Owner: "I asked it to add something to the file" (there was no way to).
+    @Test fun appendAddsALineToAnExistingTextFile() = runBlocking {
+        val home = Files.createTempDirectory("jav-home").toFile()
+        val fs = FilesystemCapability(home)
+        val append = fs.actions.getValue("append")
+        File(home, "notes.txt").writeText("milk")   // no newline at the end
+        append(args("path" to "~/notes.txt", "text" to "eggs"))
+        append(args("path" to "~/notes.txt", "text" to "bread\n"))
+        assertEquals("milk\neggs\nbread\n", File(home, "notes.txt").readText())
+        assertFailsWith<ActionException> { append(args("path" to "~/missing.txt", "text" to "x")) }
+        File(home, "pic.bin").writeBytes(byteArrayOf(1, 0, 2))
+        assertFailsWith<ActionException> { append(args("path" to "~/pic.bin", "text" to "x")) }
+        assertFailsWith<ActionException> { append(args("path" to "/etc/hosts", "text" to "x")) }
+        home.deleteRecursively(); Unit
+    }
+
+        @Test fun downloadsMeansTheFolderThatExists() = runBlocking {
         val home = Files.createTempDirectory("jav-home").toFile()
         File(home, "Download").mkdirs()   // Android's name
         val r = FilesystemCapability(home).actions.getValue("create")(args("path" to "~/Downloads/a.txt", "text" to "x"))

@@ -131,6 +131,22 @@ open class FilesystemCapability(
             withContext(Dispatchers.IO) { f.parentFile?.mkdirs(); f.writeText(if (text.isEmpty() || text.endsWith("\n")) text else text + "\n") }
             result("path" to f.path, "size" to f.length())
         },
+        // Adds text at the end of an existing text file (the brain may call this one; owner: "add something to the file"):
+        // inside home, on a new line, text files only (no NUL bytes in the first 8 KB), up to 20 MB.
+        "append" to act { a ->
+            val f = inHome(path(a.str("path")))
+            if (f.isDirectory) throw ActionException("$f is a folder: give a file in it")
+            if (!f.exists()) throw ActionException("no such file: $f (make a new one with filesystem.create)")
+            val text = a.str("text")
+            withContext(Dispatchers.IO) {
+                if (f.length() > 20L shl 20) throw ActionException("$f is too big to edit")
+                val head = f.inputStream().use { s -> ByteArray(8192).let { b -> b.copyOf(maxOf(0, s.read(b))) } }
+                if (head.any { it == 0.toByte() }) throw ActionException("$f isn't a text file")
+                val endsWithNewline = f.length() == 0L || java.io.RandomAccessFile(f, "r").use { r -> r.seek(f.length() - 1); r.read() == '\n'.code }
+                f.appendText((if (endsWithNewline) "" else "\n") + text + if (text.endsWith("\n")) "" else "\n")
+            }
+            result("path" to f.path, "size" to f.length())
+        },
         // Saves a web link to a file (the brain may call this one): http(s) only, inside home, `to` may be a folder,
         // never overwrites ("name (2).jpg"), at most 100 MB.
         "download" to act { a ->
