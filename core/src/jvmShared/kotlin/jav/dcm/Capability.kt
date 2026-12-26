@@ -79,7 +79,7 @@ data class ConfirmRequest(val action: String, val args: kotlinx.serialization.js
             "process.run", "terminal.run" -> "Run this command?\n${a.s("command")}"
             "services.control" -> "${a.s("action")?.replaceFirstChar { it.uppercase() } ?: "Change"} the service ${a.s("name")}?"
             "packages.install", "packages.remove", "packages.upgrade" -> "${action.substringAfter('.').replaceFirstChar { it.uppercase() }} ${a.s("name") ?: a.list("names").joinToString()}?"
-            else -> if (action.startsWith("poweroff.")) "Turn this device off?" else if (action.startsWith("reboot.")) "Restart this device?" else
+            else -> if (action.startsWith("poweroff.")) "Turn this device off?" else if (action.startsWith("sleep.")) "Put this device to sleep?" else if (action.startsWith("reboot.")) "Restart this device?" else
                 "Allow $action" + (if (a.isEmpty()) "" else " (" + a.entries.joinToString(", ") { (k, v) -> "$k: ${v.toString().trim('"').take(80)}" } + ")") + "?"
         }
     }

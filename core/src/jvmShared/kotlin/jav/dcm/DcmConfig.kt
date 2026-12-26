@@ -27,12 +27,16 @@ data class DcmConfig(
      */
     val levels: Map<String, String> = emptyMap(),
 ) {
-    fun isEnabled(c: Capability) = level(c) != Levels.OFF
+    fun isEnabled(c: Capability, ask: Boolean = true) = level(c, ask) != Levels.OFF
 
-    /** The capability's level. */
-    fun level(c: Capability): String = levels[c.id]?.let(Levels::norm)
+    /**
+     * The capability's level. [ask] = the host has a confirm popup (Javy): only then do the Ask defaults apply. Without
+     * one (the CLI, the standalone Android app) an unset capability is on or off by its own default: power off and
+     * reboot announced themselves as on there, their Ask default treated as on.
+     */
+    fun level(c: Capability, ask: Boolean = true): String = levels[c.id]?.let(Levels::norm)
         ?: capabilities[c.id]?.let { if (it) Levels.ON else Levels.OFF }
-        ?: Levels.DEFAULTS[c.id] ?: if (c.enabledByDefault) Levels.ON else Levels.OFF
+        ?: (if (ask) Levels.DEFAULTS[c.id] else null) ?: if (c.enabledByDefault) Levels.ON else Levels.OFF
 
     /**
      * One action's level: its own setting (else the default), never above its capability's. [ask] = the host can show a
@@ -40,7 +44,7 @@ data class DcmConfig(
      * defaults don't apply and an enabled capability's actions are all on, as before the levels.
      */
     fun actionLevel(c: Capability, verb: String, ask: Boolean = true): String {
-        val cap = level(c).let { if (!ask && it == Levels.ASK && c.id !in levels) Levels.ON else it }
+        val cap = level(c, ask)
         if (cap == Levels.OFF) return Levels.OFF
         val own = levels["${c.id}.$verb"]?.let(Levels::norm) ?: (if (ask) Levels.DEFAULTS["${c.id}.$verb"] else null) ?: Levels.ON
         return Levels.lower(cap, own)
@@ -143,7 +147,11 @@ object DcmConfigFile {
         return withUrl to created
     }
 
-    fun save(file: File, c: DcmConfig, all: List<Capability>) {
+    /**
+     * Capabilities the owner set are written as lines; the rest as a commented-out default (`#poweroff=off`), so a file
+     * written by one host doesn't pin another's default ([ask]: the host has a confirm popup, see [DcmConfig.level]).
+     */
+    fun save(file: File, c: DcmConfig, all: List<Capability>, ask: Boolean = true) {
         file.absoluteFile.parentFile?.mkdirs()
         // Written beside, then renamed: a crash mid-write never leaves a half file (it holds the identity).
         val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
@@ -168,7 +176,8 @@ object DcmConfigFile {
             appendLine("[levels]")
             for (cap in all) {
                 appendLine("# ${cap.title}: ${cap.description}")
-                appendLine("${cap.id}=${c.level(cap)}")
+                val set = cap.id in c.levels || cap.id in c.capabilities
+                appendLine((if (set) "" else "#") + "${cap.id}=${c.level(cap, ask)}")
                 for (verb in cap.actions.keys.sorted()) {
                     val k = "${cap.id}.$verb"
                     // Only what the owner set: "ask" needs a popup, which only Javy has (its defaults live in Levels.DEFAULTS).

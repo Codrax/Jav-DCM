@@ -106,8 +106,8 @@ class DcmEngine(
         val levels = c.actions.keys.associate { "${c.id}.$it" to cfg.actionLevel(c, it, ask = confirm != null) }
         // Disabled actions aren't announced (owner: "they will not be visible if not toggled"): the brain never sees them.
         CapabilityInfo(c.id, c.title, c.description, levels.filterValues { it != Levels.OFF }.keys.sorted(),
-            enabled = cfg.isEnabled(c), available = reason == null, reason = reason, admin = c.requiresElevation,
-            level = cfg.level(c), actionLevels = levels.toSortedMap())
+            enabled = cfg.isEnabled(c, confirm != null), available = reason == null, reason = reason, admin = c.requiresElevation,
+            level = cfg.level(c, confirm != null), actionLevels = levels.toSortedMap())
     }
 
     /** What the device announces: enabled and usable right now. */
@@ -141,7 +141,7 @@ class DcmEngine(
         saveConfig(c)
         if (old.copy(capabilities = emptyMap()) != c.copy(capabilities = emptyMap())) { stop(); start() }
         if (old.capabilities != c.capabilities || old.levels != c.levels) {
-            allCapabilities.filter { c.isEnabled(it) && !old.isEnabled(it) }.forEach { runCatching { it.onEnabled() } }
+            allCapabilities.filter { c.isEnabled(it, confirm != null) && !old.isEnabled(it, confirm != null) }.forEach { runCatching { it.onEnabled() } }
             capabilitiesChanged()
         }
     }
@@ -278,7 +278,7 @@ class DcmEngine(
         val capId = action.substringBefore('.')
         val verb = action.substringAfter('.', "")
         val cap = caps[capId] ?: throw ActionException("unknown capability \"$capId\" (see the \"capabilities\" action)")
-        if (!_config.value.isEnabled(cap)) throw ActionException("capability \"$capId\" is turned off on this device")
+        if (!_config.value.isEnabled(cap, confirm != null)) throw ActionException("capability \"$capId\" is turned off on this device")
         reasonFor(cap)?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
         val fn = cap.actions[verb] ?: throw ActionException("\"$capId\" has no action \"$verb\" (has: ${cap.actions.keys.joinToString()})")
         when (_config.value.actionLevel(cap, verb, ask = confirm != null)) {

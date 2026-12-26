@@ -76,6 +76,10 @@ class LevelsTest {
         assertEquals(Levels.ON, c.copy(levels = mapOf("filesystem.delete" to "on")).actionLevel(fs, "delete"))
         // No popup (the standalone DCM): switches only, an enabled capability's actions are all on.
         assertEquals(Levels.ON, c.actionLevel(fs, "delete", ask = false))
+        // Power off: Ask with Javy's popup, off without one (it used to count as on there).
+        val power = object : Capability("poweroff", "Power off", "", enabledByDefault = false) { override val actions = emptyMap<String, Action>() }
+        assertEquals(Levels.ASK, c.level(power)); assertEquals(Levels.OFF, c.level(power, ask = false))
+        assertEquals(false, c.isEnabled(power, ask = false)); assertEquals(Levels.OFF, c.actionLevel(power, "now", ask = false))
         assertEquals(Levels.OFF, off.actionLevel(fs, "delete", ask = false))
         // The old switches still count until a level is set.
         assertEquals(Levels.OFF, c.copy(capabilities = mapOf("filesystem" to false)).level(fs))
@@ -138,3 +142,18 @@ class ProxyUrlTest {
         kotlin.test.assertEquals("new.example" to 443, DcmConfigFile.load(f, "h").first.let { it.proxyHost to it.proxyPort })
     }
 }
+
+class DefaultsNotPinnedTest {
+    @Test fun unsetCapabilitiesAreComments() {
+        val power = object : Capability("poweroff", "Power off", "", enabledByDefault = false) { override val actions = emptyMap<String, Action>() }
+        val f = java.io.File.createTempFile("dcm", ".conf").apply { deleteOnExit() }
+        val c = DcmConfig(uuid = "a0841223-c22e-4620-9e10-73c45db472e9", name = "n", key = "kkkkkkkkkkkkkkkkkkkk")
+        DcmConfigFile.save(f, c, listOf(power), ask = false)
+        assert("#poweroff=off" in f.readText()) { f.readText() }
+        val back = DcmConfigFile.load(f, "h").first
+        assertEquals(Levels.ASK, back.level(power)); assertEquals(Levels.OFF, back.level(power, ask = false))
+        DcmConfigFile.save(f, back.copy(levels = mapOf("poweroff" to "on")), listOf(power), ask = false)
+        assertEquals(Levels.ON, DcmConfigFile.load(f, "h").first.level(power))
+    }
+}
+

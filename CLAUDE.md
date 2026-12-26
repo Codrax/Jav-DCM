@@ -47,6 +47,11 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   (owner: "for that make it enable/disable") has no popup: switches only, the per-action defaults don't apply (an enabled
   capability's actions are all on, as before); an "ask" written into dcm.conf by hand is refused there, saying why.
   `filesystem.delete` takes `paths` (several, one popup: "Delete these 3 files and folders?").
+  The Ask defaults apply only with a popup (`level(c, ask)`): without one, an unset capability falls back to its own
+  default (poweroff / reboot used to count as on in the CLI). dcm.conf writes unset capabilities as comments
+  (`#poweroff=off`), so one host's default is never pinned for another.
+- `sleep.now` (owner: not only shutdown/reboot): PC only, on by default, `systemctl suspend` / SetSuspendState 1.5 s after
+  the reply (so it still reaches the proxy).
   Desktop CLI files (owner: "in the same dir, like the CAP app and the others"): dcm.conf, dcm-tls.p12, dcm-actions.log
   in the folder it runs from (`--dir` to change), no ~/.config folder; nothing is moved from older places (owner: no
   other users yet). Javy on the PC

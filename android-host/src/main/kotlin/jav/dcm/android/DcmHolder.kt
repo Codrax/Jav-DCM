@@ -80,7 +80,7 @@ object DcmHolder {
         val identity = TlsIdentity.loadOrCreate(File(ctx.filesDir, "dcm-tls.p12"), "jav-dcm ${config.uuid}")
         return DcmEngine(
             config, identity, "android", caps,
-            saveConfig = { DcmConfigFile.save(confFile(ctx), it, caps) },
+            saveConfig = { DcmConfigFile.save(confFile(ctx), it, caps, ask = engine?.confirm != null) },   // Javy has the popup
             onAction = { onAction(ctx) },
             // Shizuku started with root: shell actions (process.run etc.) run as root.
             elevated = { shizukuEnabled(ctx) && ShizukuShell.isRoot() },
@@ -92,7 +92,7 @@ object DcmHolder {
     private fun load(ctx: Context, caps: List<jav.dcm.Capability>): DcmConfig {
         val f = confFile(ctx)
         val (cfg, created) = DcmConfigFile.load(f, "${Build.MANUFACTURER} ${Build.MODEL}")
-        if (created) DcmConfigFile.save(f, cfg, caps)
+        if (created) DcmConfigFile.save(f, cfg, caps, ask = false)   // unset capabilities are only comments: no default pinned
         return cfg
     }
 

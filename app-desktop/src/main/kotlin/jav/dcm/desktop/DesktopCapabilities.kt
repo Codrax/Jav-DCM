@@ -400,6 +400,18 @@ fun desktopCapabilities(): List<Capability> = listOf(
             result("locked" to true)
         })
     },
+    // Sleep (owner: "not only shutdown/reboot"): on by default, it's undone by a key press. It starts 1.5 s after the
+    // answer, so the reply still reaches the proxy before the network goes down.
+    object : Capability("sleep", "Sleep", "Put the device to sleep (suspend)") {
+        override fun unavailableReason() = if (!isWindows && !has("systemctl")) "needs systemctl (systemd)" else null
+        override val actions = mapOf("now" to act { _ ->
+            val cmd = if (isWindows) listOf("powershell", "-NoProfile", "-NonInteractive", "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::SetSuspendState('Suspend', \$false, \$false)")
+                else listOf("systemctl", "suspend")
+            Thread { Thread.sleep(1_500); runCatching { ProcessBuilder(cmd).redirectErrorStream(true).start().waitFor() } }.apply { isDaemon = true }.start()
+            result("sleeping" to true)
+        })
+    },
     object : Capability("poweroff", "Power off", "Shut the device down", enabledByDefault = false) {
         override val actions = mapOf("now" to act { _ ->
             if (isWindows) execOk("shutdown", "/s", "/t", "0") else execOk("systemctl", "poweroff")

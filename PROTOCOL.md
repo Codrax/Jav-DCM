@@ -70,6 +70,7 @@ Enable select in the app) that are usable right now. `ask` actions wait for the 
 | `window` | `close {match}` (every window of the app, like clicking X; KDE + Windows), and: `list`, `focus {match\|id}`, `desktop {match\|id ("this" = the active window), to: number\|name\|next\|previous (or desktop), follow?}`, `minimize {…, on?}`, `maximize {…, on?}`, `geometry {…, x?, y?, width?, height?}` | KDE Plasma: KWin scripts over D-Bus (result read back from the journal). Windows: Win32 through a bundled PowerShell script; `desktop` is refused (no public API to move other apps' windows); `list` marks `otherDesktop` | – |
 | `desktops` | `list` → `{current, desktops: [{number, name}]}`, `switch {to}` (1-based number, a name, `next` / `previous`, wraps around) | KDE Plasma: KWin script (`workspace.currentDesktop`). Windows: not yet (no public API) | – |
 | `lock` | `screen` | loginctl / LockWorkStation | Shizuku |
+| `sleep` | `now` | `systemctl suspend` / SetSuspendState, 1.5 s after the reply — on by default | – (lock is the phone's) |
 | `poweroff`, `reboot` | `now` | systemctl / shutdown — **off by default** | Shizuku — **off by default** |
 | `services` **(admin)** | `list`, `status {name}`, `control {name, op: start\|stop\|restart\|enable\|disable}` | systemctl / sc — **off by default** | – |
 | `packages` **(admin)** | `install {package\|packages[]}`, `remove {…}`, `upgrade` | pacman / apt-get / dnf / zypper / winget — **off by default** | – |

@@ -58,7 +58,7 @@ fun main(args: Array<String>) {
     opts["name"]?.trim()?.takeIf { it.isNotEmpty() }?.let { config = config.copy(name = it) }
     opts["listen"]?.let { l -> config = config.copy(listenPort = l.toIntOrNull()?.takeIf { it in 0..65535 } ?: run { System.err.println("--listen: a port, 0..65535"); exitProcess(2) }) }
     opts["proxy"]?.let { p -> config = runCatching { config.withProxyUrl(p) }.getOrElse { System.err.println("--proxy: ${it.message}"); exitProcess(2) } }
-    if (created || config != given) DcmConfigFile.save(confFile, config, caps)   // options are kept for the next start
+    if (created || config != given) DcmConfigFile.save(confFile, config, caps, ask = false)   // options are kept for the next start
     sudoOwn(dir, confFile)
 
     if ("pairing" in opts) { print(config.proxyEntry()); return }
@@ -68,7 +68,7 @@ fun main(args: Array<String>) {
     sudoOwn(File(dir, "dcm-tls.p12"), auditLog)
     val engine = DcmEngine(
         config, identity, if (isWindows) "windows" else "linux", caps,
-        saveConfig = { DcmConfigFile.save(confFile, it, caps); sudoOwn(confFile) },   // a save replaces the file: give it back under sudo
+        saveConfig = { DcmConfigFile.save(confFile, it, caps, ask = false); sudoOwn(confFile) },   // no popup here   // a save replaces the file: give it back under sudo
         // Audit trail of everything the proxy made this device do (on disk; arguments only, never results).
         elevated = { isElevated },
         onAction = { r -> runCatching { auditLog.appendText("${java.time.Instant.ofEpochMilli(r.time)}\t${if (r.ok) "ok" else "ERR"}\t${r.action}\t${r.args}\t${r.error ?: ""}\n") } },
