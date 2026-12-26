@@ -285,6 +285,29 @@ fun desktopCapabilities(): List<Capability> = listOf(
             },
         )
     },
+    // Owner: "switch desktops". KDE through a KWin script (same runner as windows); Windows has no public API for it.
+    object : Capability("desktops", "Virtual desktops", "List the virtual desktops and switch to one (KDE only)") {
+        override fun unavailableReason() = when {
+            isWindows -> "switching virtual desktops isn't supported on Windows yet"
+            System.getenv("XDG_CURRENT_DESKTOP")?.contains("KDE", true) != true -> "only KDE Plasma for now"
+            !has("qdbus6") && !has("qdbus") -> "needs qdbus6"
+            else -> null
+        }
+        private val list = "function all() { return workspace.desktops.map(function (d, i) { return {number: i + 1, name: String(d.name)}; }); } "
+        override val actions = mapOf(
+            "list" to act { a -> kwin(list + "result = {current: workspace.desktops.indexOf(workspace.currentDesktop) + 1, desktops: all()};", a) },
+            // to: a number (1-based), a desktop's name, "next" or "previous" (wraps around).
+            "switch" to act { a ->
+                if (a.strOrNull("to").isNullOrBlank()) throw ActionException("to: a desktop number, its name, next or previous")
+                kwin(list + "var ds = workspace.desktops, i = ds.indexOf(workspace.currentDesktop), t = String(A.to).trim().toLowerCase(), n = -1; " +
+                    "if (t == 'next' || t == 'right') n = (i + 1) % ds.length; else if (t == 'previous' || t == 'prev' || t == 'left' || t == 'back') n = (i - 1 + ds.length) % ds.length; " +
+                    "else if (/^[0-9]+$/.test(t)) n = parseInt(t) - 1; " +
+                    "else { for (var k = 0; k < ds.length; k++) if (String(ds[k].name).toLowerCase() == t || String(ds[k].name).toLowerCase().indexOf(t) >= 0) { n = k; break; } } " +
+                    "if (n < 0 || n >= ds.length) throw 'no desktop \"' + A.to + '\" (there are ' + ds.length + ')'; " +
+                    "workspace.currentDesktop = ds[n]; result = {current: n + 1, name: String(ds[n].name), desktops: ds.length};", a)
+            },
+        )
+    },
     object : Capability("lock", "Lock screen", "Lock the session") {
         override val actions = mapOf("screen" to act { _ ->
             if (isWindows) execOk("rundll32.exe", "user32.dll,LockWorkStation") else execOk("loginctl", "lock-session")
