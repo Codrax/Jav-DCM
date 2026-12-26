@@ -120,7 +120,7 @@ object Ini {
     }
 }
 
-/** dcm.conf on desktop. */
+/** dcm.conf (desktop CLI, Javy on the PC, and on Android in the app's private files). */
 object DcmConfigFile {
     fun load(file: File, defaultName: String): Pair<DcmConfig, Boolean> {
         if (!file.isFile) return DcmConfig.fresh(defaultName) to true
@@ -145,7 +145,9 @@ object DcmConfigFile {
 
     fun save(file: File, c: DcmConfig, all: List<Capability>) {
         file.absoluteFile.parentFile?.mkdirs()
-        file.writeText(buildString {
+        // Written beside, then renamed: a crash mid-write never leaves a half file (it holds the identity).
+        val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
+        tmp.writeText(buildString {
             appendLine("# Jav device control (DCM). Everything here is optional except uuid/key, which are made up on first start.")
             appendLine("# Add this device to the proxy's device list (cap.conf):")
             c.proxyEntry().lines().filter { it.isNotBlank() }.forEach { appendLine("#   $it") }
@@ -174,5 +176,7 @@ object DcmConfigFile {
                 }
             }
         })
+        runCatching { java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE) }
+            .getOrElse { java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
     }
 }

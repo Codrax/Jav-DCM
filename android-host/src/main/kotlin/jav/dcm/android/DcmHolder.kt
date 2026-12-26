@@ -4,8 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import jav.dcm.DcmConfig
+import jav.dcm.DcmConfigFile
 import jav.dcm.DcmEngine
-import jav.link.Auth
 import jav.link.TlsIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +15,11 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
-/** One engine per process, shared by the service and the activities. Config lives in SharedPreferences. */
+/**
+ * One engine per process, shared by the service and the activities. Config: `dcm.conf` in the app's private files
+ * (owner: the same file as the desktop CLI's; private because it holds the pairing key), read with DcmConfigFile.
+ * The old SharedPreferences config is copied into it once. Only the Shizuku switch stays in preferences (Android-only).
+ */
 object DcmHolder {
     private var engine: DcmEngine? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -71,44 +75,41 @@ object DcmHolder {
     fun engine(context: Context): DcmEngine {
         engine?.let { return it }
         val ctx = context.applicationContext
-        val config = load(ctx)
+        val caps = androidCapabilities(ctx)
+        val config = load(ctx, caps)
         val identity = TlsIdentity.loadOrCreate(File(ctx.filesDir, "dcm-tls.p12"), "jav-dcm ${config.uuid}")
         return DcmEngine(
-            config, identity, "android", androidCapabilities(ctx),
-            saveConfig = { save(ctx, it) },
+            config, identity, "android", caps,
+            saveConfig = { DcmConfigFile.save(confFile(ctx), it, caps) },
             onAction = { onAction(ctx) },
             // Shizuku started with root: shell actions (process.run etc.) run as root.
             elevated = { shizukuEnabled(ctx) && ShizukuShell.isRoot() },
         ).also { engine = it }
     }
 
-    private fun load(ctx: Context): DcmConfig {
+    fun confFile(ctx: Context) = File(ctx.applicationContext.filesDir, "dcm.conf")
+
+    private fun load(ctx: Context, caps: List<jav.dcm.Capability>): DcmConfig {
+        val f = confFile(ctx)
+        if (!f.isFile) fromPrefs(ctx)?.let { DcmConfigFile.save(f, it, caps) }
+        val (cfg, created) = DcmConfigFile.load(f, "${Build.MANUFACTURER} ${Build.MODEL}")
+        if (created) DcmConfigFile.save(f, cfg, caps)
+        return cfg
+    }
+
+    /** The config the app kept in SharedPreferences before dcm.conf (null = none): same uuid / key, so the proxy still knows it. */
+    private fun fromPrefs(ctx: Context): DcmConfig? {
         val p = prefs(ctx)
-        var uuid = p.getString("uuid", null)
-        var key = p.getString("key", null)
-        if (uuid == null || key == null) {
-            uuid = Auth.newUuid(); key = Auth.newKey()
-            p.edit().putString("uuid", uuid).putString("key", key).apply()
-        }
-        val caps = p.all.filterKeys { it.startsWith("cap.") }.mapNotNull { (k, v) -> (v as? Boolean)?.let { k.removePrefix("cap.") to it } }.toMap()
+        val uuid = p.getString("uuid", null) ?: return null
+        val key = p.getString("key", null) ?: return null
         return DcmConfig(
             uuid = uuid, key = key,
             name = p.getString("name", null) ?: "${Build.MANUFACTURER} ${Build.MODEL}",
             proxyHost = p.getString("proxyHost", "")!!, proxyPort = p.getInt("proxyPort", 7720),
             listenHost = "0.0.0.0", listenPort = p.getInt("listenPort", 7730),
-            capabilities = caps,
+            capabilities = p.all.filterKeys { it.startsWith("cap.") }.mapNotNull { (k, v) -> (v as? Boolean)?.let { k.removePrefix("cap.") to it } }.toMap(),
             levels = p.all.filterKeys { it.startsWith("lvl.") }.mapNotNull { (k, v) -> (v as? String)?.let { k.removePrefix("lvl.") to jav.dcm.Levels.norm(it) } }.toMap(),
         )
-    }
-
-    private fun save(ctx: Context, c: DcmConfig) {
-        val e = prefs(ctx).edit()
-            .putString("name", c.name).putString("proxyHost", c.proxyHost).putInt("proxyPort", c.proxyPort).putInt("listenPort", c.listenPort)
-        prefs(ctx).all.keys.filter { it.startsWith("cap.") }.forEach { e.remove(it) }
-        c.capabilities.forEach { (k, v) -> e.putBoolean("cap.$k", v) }
-        prefs(ctx).all.keys.filter { it.startsWith("lvl.") }.forEach { e.remove(it) }
-        c.levels.forEach { (k, v) -> e.putString("lvl.$k", v) }
-        e.apply()
     }
 
     /** This phone's LAN addresses, for the proxy's `host=`. */

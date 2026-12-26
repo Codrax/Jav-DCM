@@ -58,7 +58,7 @@ fun main(args: Array<String>) {
     sudoOwn(File(dir, "dcm-tls.p12"), auditLog)
     val engine = DcmEngine(
         config, identity, if (isWindows) "windows" else "linux", caps,
-        saveConfig = { DcmConfigFile.save(confFile, it, caps) },
+        saveConfig = { DcmConfigFile.save(confFile, it, caps); sudoOwn(confFile) },   // a save replaces the file: give it back under sudo
         // Audit trail of everything the proxy made this device do (on disk; arguments only, never results).
         elevated = { isElevated },
         onAction = { r -> runCatching { auditLog.appendText("${java.time.Instant.ofEpochMilli(r.time)}\t${if (r.ok) "ok" else "ERR"}\t${r.action}\t${r.args}\t${r.error ?: ""}\n") } },
