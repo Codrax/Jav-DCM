@@ -18,10 +18,29 @@ data class DcmConfig(
     /** Listen for the proxy (proxy → device). 0 = don't listen. */
     val listenHost: String = "0.0.0.0",
     val listenPort: Int = 7730,
-    /** Capability id → on/off. Missing = the capability's default. */
+    /** Capability id → on/off (the old switches; [levels] wins). Missing = the capability's default. */
     val capabilities: Map<String, Boolean> = emptyMap(),
+    /**
+     * Owner: Disable / Ask / Enable instead of switches. Key = a capability id ("filesystem") or one action
+     * ("filesystem.delete"); value [Levels.OFF] / [Levels.ASK] / [Levels.ON]. Missing = [Levels.DEFAULTS], else the
+     * capability's own default. Ask = the device shows a confirm popup before the action runs.
+     */
+    val levels: Map<String, String> = emptyMap(),
 ) {
-    fun isEnabled(c: Capability) = capabilities[c.id] ?: c.enabledByDefault
+    fun isEnabled(c: Capability) = level(c) != Levels.OFF
+
+    /** The capability's level. */
+    fun level(c: Capability): String = levels[c.id]?.let(Levels::norm)
+        ?: capabilities[c.id]?.let { if (it) Levels.ON else Levels.OFF }
+        ?: Levels.DEFAULTS[c.id] ?: if (c.enabledByDefault) Levels.ON else Levels.OFF
+
+    /** One action's level: its own setting (else the default), never above its capability's. */
+    fun actionLevel(c: Capability, verb: String): String {
+        val cap = level(c)
+        if (cap == Levels.OFF) return Levels.OFF
+        val own = levels["${c.id}.$verb"]?.let(Levels::norm) ?: Levels.DEFAULTS["${c.id}.$verb"] ?: Levels.ON
+        return Levels.lower(cap, own)
+    }
 
     /** The block to paste into the proxy's device list. */
     fun proxyEntry(hostHint: String? = null) = buildString {
@@ -33,6 +52,31 @@ data class DcmConfig(
     companion object {
         fun fresh(name: String) = DcmConfig(uuid = Auth.newUuid(), key = Auth.newKey(), name = name)
     }
+}
+
+/** Disable / Ask / Enable (owner), and the defaults (owner: "kill, delete and stuff are Ask; android and the command line disabled"). */
+object Levels {
+    const val OFF = "off"
+    const val ASK = "ask"
+    const val ON = "on"
+    val ALL = listOf(OFF, ASK, ON)
+
+    fun norm(v: String): String = when (v.trim().lowercase()) {
+        "off", "false", "no", "0", "disable", "disabled" -> OFF
+        "ask", "confirm", "prompt" -> ASK
+        else -> ON
+    }
+
+    fun lower(a: String, b: String) = if (ALL.indexOf(a) <= ALL.indexOf(b)) a else b
+
+    val DEFAULTS: Map<String, String> = mapOf(
+        "filesystem.delete" to ASK, "filesystem.write" to ASK,
+        "process.kill" to ASK, "process.end" to ASK,
+        "process.run" to OFF, "terminal" to OFF, "terminal.run" to OFF,
+        "services.control" to ASK, "packages.install" to ASK, "packages.remove" to ASK, "packages.upgrade" to ASK,
+        "android-install" to OFF, "android-install.apk" to OFF,
+        "poweroff" to ASK, "reboot" to ASK,
+    )
 }
 
 /** Minimal INI: `[section]`, `key=value`, `#`/`;` comments. Shared format with the proxy's config. */
@@ -69,6 +113,7 @@ object DcmConfigFile {
             listenHost = d["listen_host"]?.ifBlank { null } ?: "0.0.0.0",
             listenPort = d["listen_port"]?.toIntOrNull() ?: 7730,
             capabilities = ini["capabilities"].orEmpty().mapValues { (_, v) -> v.lowercase() in setOf("true", "yes", "on", "1") },
+            levels = ini["levels"].orEmpty().mapValues { (_, v) -> Levels.norm(v) },
         )
         return cfg to created
     }
@@ -92,11 +137,16 @@ object DcmConfigFile {
             appendLine("listen_host=${c.listenHost}")
             appendLine("listen_port=${c.listenPort}")
             appendLine()
-            appendLine("# What the proxy may make this device do. true/false.")
-            appendLine("[capabilities]")
+            appendLine("# What the proxy may make this device do: off, ask (a popup on this device first) or on.")
+            appendLine("# A capability (filesystem=on) or one action (filesystem.delete=ask); an action is never above its capability.")
+            appendLine("[levels]")
             for (cap in all) {
                 appendLine("# ${cap.title}: ${cap.description}")
-                appendLine("${cap.id}=${c.isEnabled(cap)}")
+                appendLine("${cap.id}=${c.level(cap)}")
+                for (verb in cap.actions.keys.sorted()) {
+                    val k = "${cap.id}.$verb"
+                    if (k in c.levels || k in Levels.DEFAULTS) appendLine("$k=${c.levels[k]?.let(Levels::norm) ?: Levels.DEFAULTS.getValue(k)}")
+                }
             }
         })
     }

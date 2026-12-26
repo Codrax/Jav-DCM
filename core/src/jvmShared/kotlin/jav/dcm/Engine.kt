@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -101,8 +102,12 @@ class DcmEngine(
 
     fun capabilityInfo(): List<CapabilityInfo> = allCapabilities.map { c ->
         val reason = reasonFor(c)
-        CapabilityInfo(c.id, c.title, c.description, c.actions.keys.map { "${c.id}.$it" }.sorted(),
-            enabled = _config.value.isEnabled(c), available = reason == null, reason = reason, admin = c.requiresElevation)
+        val cfg = _config.value
+        val levels = c.actions.keys.associate { "${c.id}.$it" to cfg.actionLevel(c, it) }
+        // Disabled actions aren't announced (owner: "they will not be visible if not toggled"): the brain never sees them.
+        CapabilityInfo(c.id, c.title, c.description, levels.filterValues { it != Levels.OFF }.keys.sorted(),
+            enabled = cfg.isEnabled(c), available = reason == null, reason = reason, admin = c.requiresElevation,
+            level = cfg.level(c), actionLevels = levels.toSortedMap())
     }
 
     /** What the device announces: enabled and usable right now. */
@@ -135,13 +140,24 @@ class DcmEngine(
         _config.value = c
         saveConfig(c)
         if (old.copy(capabilities = emptyMap()) != c.copy(capabilities = emptyMap())) { stop(); start() }
-        if (old.capabilities != c.capabilities) {
+        if (old.capabilities != c.capabilities || old.levels != c.levels) {
             allCapabilities.filter { c.isEnabled(it) && !old.isEnabled(it) }.forEach { runCatching { it.onEnabled() } }
             capabilitiesChanged()
         }
     }
 
-    fun setEnabled(id: String, on: Boolean) = updateConfig(_config.value.let { it.copy(capabilities = it.capabilities + (id to on)) })
+    fun setEnabled(id: String, on: Boolean) = setLevel(id, if (on) Levels.ON else Levels.OFF)
+
+    /** [key] = a capability id or one action ("filesystem.delete"); [level] = off / ask / on. */
+    fun setLevel(key: String, level: String) = updateConfig(_config.value.let { c ->
+        c.copy(levels = c.levels + (key to Levels.norm(level)), capabilities = if ('.' in key) c.capabilities else c.capabilities - key)
+    })
+
+    /**
+     * Ask (owner): the host app shows a confirm popup and answers true (allowed) or false; null = no screen to ask on,
+     * so "ask" actions are refused. Times out after [ConfirmRequest.timeoutMs] as a no.
+     */
+    @Volatile var confirm: (suspend (ConfirmRequest) -> Boolean)? = null
 
     /** Tell the proxy (and the UI) the capability list changed. */
     fun capabilitiesChanged() {
@@ -264,6 +280,16 @@ class DcmEngine(
         if (!_config.value.isEnabled(cap)) throw ActionException("capability \"$capId\" is turned off on this device")
         reasonFor(cap)?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
         val fn = cap.actions[verb] ?: throw ActionException("\"$capId\" has no action \"$verb\" (has: ${cap.actions.keys.joinToString()})")
+        when (_config.value.actionLevel(cap, verb)) {
+            Levels.OFF -> throw ActionException("\"$action\" is disabled on this device")
+            Levels.ASK -> {
+                val ask = confirm ?: throw ActionException("\"$action\" needs the owner's OK on this device, and there's no screen here to ask on")
+                val req = ConfirmRequest(action, args, ConfirmRequest.describe(action, args), _config.value.name)
+                log(LogLevel.INFO, "asking the owner: ${req.text}")
+                val ok = withTimeoutOrNull(req.timeoutMs) { runCatching { ask(req) }.getOrDefault(false) } ?: false
+                if (!ok) throw ActionException("the owner didn't allow it (${req.text})")
+            }
+        }
         return withTimeout(args.longOr("timeoutMs", 60_000L) + 5_000L) { fn(args) }
     }
 

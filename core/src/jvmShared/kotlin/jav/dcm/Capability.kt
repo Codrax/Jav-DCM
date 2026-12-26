@@ -50,7 +50,40 @@ data class CapabilityInfo(
     val reason: String? = null,
     /** Needs the DCM to run elevated. */
     val admin: Boolean = false,
+    /** off / ask / on ([Levels]). */
+    val level: String = "on",
+    /** Every action ("filesystem.delete") → its level; [actions] leaves out the "off" ones. */
+    val actionLevels: Map<String, String> = emptyMap(),
 )
+
+/** An "ask" action waiting for the owner's OK (a popup on the device). */
+data class ConfirmRequest(val action: String, val args: kotlinx.serialization.json.JsonObject, val text: String, val device: String,
+                          val timeoutMs: Long = 60_000) {
+    companion object {
+        private fun kotlinx.serialization.json.JsonObject.s(k: String) =
+            (this[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString || it.toString() != "null" }?.content
+        private fun kotlinx.serialization.json.JsonObject.list(k: String) =
+            (this[k] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+
+        /** What the popup asks, in plain words: "Delete 3 files? …". */
+        fun describe(action: String, a: kotlinx.serialization.json.JsonObject): String = when (action) {
+            "filesystem.delete" -> {
+                val paths = a.list("paths").ifEmpty { listOfNotNull(a.s("path")) }
+                if (paths.size == 1) "Delete ${paths[0]}?" else "Delete these ${paths.size} files and folders?\n" + paths.joinToString("\n")
+            }
+            "filesystem.write" -> "Replace everything in ${a.s("path")}?"
+            "filesystem.move" -> "Move ${a.s("from")} to ${a.s("to")}?"
+            "process.kill" -> "End process ${a.s("pid")}?"
+            "process.end" -> "End ${a.s("name")} (every process of it)?"
+            "launch.close" -> "Close ${a.s("name")}?"
+            "process.run", "terminal.run" -> "Run this command?\n${a.s("command")}"
+            "services.control" -> "${a.s("action")?.replaceFirstChar { it.uppercase() } ?: "Change"} the service ${a.s("name")}?"
+            "packages.install", "packages.remove", "packages.upgrade" -> "${action.substringAfter('.').replaceFirstChar { it.uppercase() }} ${a.s("name") ?: a.list("names").joinToString()}?"
+            else -> if (action.startsWith("poweroff.")) "Turn this device off?" else if (action.startsWith("reboot.")) "Restart this device?" else
+                "Allow $action" + (if (a.isEmpty()) "" else " (" + a.entries.joinToString(", ") { (k, v) -> "$k: ${v.toString().trim('"').take(80)}" } + ")") + "?"
+        }
+    }
+}
 
 // ---- small helpers for action arguments and results
 

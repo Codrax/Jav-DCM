@@ -60,3 +60,59 @@ class FilesystemTest {
         assertTrue(fileName("https://e.com/a%20b.jpg", null) == "a b.jpg")
     }
 }
+
+class LevelsTest {
+    private val fs = FilesystemCapability(Files.createTempDirectory("jav-home").toFile())
+
+    @Test fun defaultsAndOverrides() {
+        val c = DcmConfig("u", "k".repeat(16), "PC")
+        assertEquals(Levels.ON, c.level(fs))
+        assertEquals(Levels.ASK, c.actionLevel(fs, "delete"))
+        assertEquals(Levels.ON, c.actionLevel(fs, "read"))
+        val off = c.copy(levels = mapOf("filesystem" to "off"))
+        assertEquals(Levels.OFF, off.actionLevel(fs, "read"))
+        val askAll = c.copy(levels = mapOf("filesystem" to "ask", "filesystem.delete" to "on"))
+        assertEquals(Levels.ASK, askAll.actionLevel(fs, "delete"), "never above its capability")
+        assertEquals(Levels.ON, c.copy(levels = mapOf("filesystem.delete" to "on")).actionLevel(fs, "delete"))
+        // The old switches still count until a level is set.
+        assertEquals(Levels.OFF, c.copy(capabilities = mapOf("filesystem" to false)).level(fs))
+    }
+
+    @Test fun iniRoundTrip() {
+        val f = File(Files.createTempDirectory("jav-conf").toFile(), "dcm.conf")
+        val c = DcmConfig("123e4567-e89b-42d3-a456-426614174000", "k".repeat(32), "PC", levels = mapOf("filesystem.delete" to "on", "filesystem" to "ask"))
+        DcmConfigFile.save(f, c, listOf(fs))
+        val (back, _) = DcmConfigFile.load(f, "x")
+        assertEquals(Levels.ASK, back.level(fs)); assertEquals(Levels.ASK, back.actionLevel(fs, "delete"))
+        assertEquals("on", back.levels["filesystem.delete"])
+    }
+
+    @Test fun confirmTexts() {
+        assertEquals("Delete these 2 files and folders?\n~/a.txt\n~/b", ConfirmRequest.describe("filesystem.delete",
+            JsonObject(mapOf("paths" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("~/a.txt"), JsonPrimitive("~/b")))))))
+        assertEquals("Delete ~/a.txt?", ConfirmRequest.describe("filesystem.delete", JsonObject(mapOf("path" to JsonPrimitive("~/a.txt")))))
+    }
+}
+
+class AskTest {
+    @Test fun askNeedsTheOwnersOk() = runBlocking {
+        val home = Files.createTempDirectory("jav-home").toFile()
+        File(home, "a.txt").writeText("x"); File(home, "b.txt").writeText("y")
+        val id = jav.link.TlsIdentity.loadOrCreate(File(home, "id.p12"), "test")
+        val e = DcmEngine(DcmConfig("123e4567-e89b-42d3-a456-426614174000", "k".repeat(32), "PC"), id, "linux", listOf(FilesystemCapability(home)))
+        val args = JsonObject(mapOf("paths" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("~/a.txt"), JsonPrimitive("~/b.txt")))))
+        assertFailsWith<ActionException> { e.run("filesystem.delete", args) }   // no screen to ask on
+        var asked = ""
+        e.confirm = { asked = it.text; false }
+        assertFailsWith<ActionException> { e.run("filesystem.delete", args) }
+        assertTrue(File(home, "a.txt").exists())
+        assertTrue(asked.startsWith("Delete these 2 files"), asked)
+        e.confirm = { true }
+        e.run("filesystem.delete", args)
+        assertTrue(!File(home, "a.txt").exists() && !File(home, "b.txt").exists())
+        // Disabled: not announced at all.
+        e.setLevel("filesystem.delete", "off")
+        assertTrue("filesystem.delete" !in e.capabilityInfo().first().actions)
+        e.close(); home.deleteRecursively(); Unit
+    }
+}

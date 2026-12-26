@@ -33,6 +33,13 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - **The device config is optional.** uuid and key are generated on first start. The proxy's `cap.conf`
   is the only place a device has to be registered. `proxy_host` is only for devices that dial out
   (behind NAT, roaming phones).
+- **Levels** (owner): Disable / Ask / Enable per capability and per action (`DcmConfig.levels`, dcm.conf `[levels]`,
+  Android prefs `lvl.*`; the old `[capabilities]` true/false still read). An action is never above its capability.
+  Defaults (`Levels.DEFAULTS`, owner): Ask for filesystem.delete / write, process.kill / end, services, packages,
+  poweroff, reboot; Disable for terminal, process.run, android-install. Disabled actions aren't announced. Ask =
+  `DcmEngine.confirm` (the host shows a popup: Javy on the PC and phone; 60 s without an answer = no); a DCM with no
+  screen (headless desktop, the standalone apps for now) refuses Ask actions with a message saying so.
+  `filesystem.delete` takes `paths` (several, one popup: "Delete these 3 files and folders?").
 - Capabilities: an owner switch (config/app) AND available (tools present, permission, Shizuku). Only
   those are announced. poweroff/reboot/services/packages/android-* default to off.
 - **No root capability** (owner's call). Elevation comes from how the DCM runs: sudo/root/Windows admin

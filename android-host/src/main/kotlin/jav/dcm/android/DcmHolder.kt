@@ -97,6 +97,7 @@ object DcmHolder {
             proxyHost = p.getString("proxyHost", "")!!, proxyPort = p.getInt("proxyPort", 7720),
             listenHost = "0.0.0.0", listenPort = p.getInt("listenPort", 7730),
             capabilities = caps,
+            levels = p.all.filterKeys { it.startsWith("lvl.") }.mapNotNull { (k, v) -> (v as? String)?.let { k.removePrefix("lvl.") to jav.dcm.Levels.norm(it) } }.toMap(),
         )
     }
 
@@ -105,6 +106,8 @@ object DcmHolder {
             .putString("name", c.name).putString("proxyHost", c.proxyHost).putInt("proxyPort", c.proxyPort).putInt("listenPort", c.listenPort)
         prefs(ctx).all.keys.filter { it.startsWith("cap.") }.forEach { e.remove(it) }
         c.capabilities.forEach { (k, v) -> e.putBoolean("cap.$k", v) }
+        prefs(ctx).all.keys.filter { it.startsWith("lvl.") }.forEach { e.remove(it) }
+        c.levels.forEach { (k, v) -> e.putString("lvl.$k", v) }
         e.apply()
     }
 

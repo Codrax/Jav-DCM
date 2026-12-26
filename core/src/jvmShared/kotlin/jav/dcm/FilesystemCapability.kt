@@ -193,11 +193,14 @@ open class FilesystemCapability(
             }
             result("from" to from.path, "to" to to.path)
         },
+        // path, or paths (several at once: one confirm popup for all of them, owner).
         "delete" to act { a ->
-            val f = path(a.str("path"))
-            if (f.isDirectory && !a.boolOr("recursive", false) && (f.list()?.isNotEmpty() == true)) throw ActionException("directory not empty (recursive=true)")
-            val ok = withContext(Dispatchers.IO) { if (f.isDirectory) f.deleteRecursively() else f.delete() }
-            result("deleted" to ok)
+            val names = (a["paths"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                ?.takeIf { it.isNotEmpty() } ?: listOf(a.str("path"))
+            val files = names.map { path(it) }
+            files.forEach { f -> if (f.isDirectory && !a.boolOr("recursive", false) && (f.list()?.isNotEmpty() == true)) throw ActionException("$f: folder not empty (recursive=true)") }
+            val done = withContext(Dispatchers.IO) { files.filter { f -> if (f.isDirectory) f.deleteRecursively() else f.delete() } }
+            if (names.size == 1) result("deleted" to done.isNotEmpty()) else result("deleted" to done.size, "of" to names.size, "paths" to done.map { it.path })
         },
     )
 }
