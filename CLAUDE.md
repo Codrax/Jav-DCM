@@ -147,3 +147,7 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   replaces the old `android-contacts.search`): viewlists (accounts + "Phone"), viewcontacts (search by name, number,
   email, company), createcontact (Ask), editcontact (Ask), deletecontact (off by default). New contacts: the list named,
   else the one picked in Javy (prefs "dcm_contacts"), else the biggest. `android-call.dial` / SMS still look names up.
+
+- **Screenless devices ask through the brain** (the CalDAV / email / Matrix servers): `DcmEngine.askThroughClient` makes
+  "ask" levels usable without a `confirm` hook: such an action without `_confirmed: true` fails with "CONFIRM: <what>";
+  the brain asks on the owner's screen and sends it again with `_confirmed`.

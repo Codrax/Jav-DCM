@@ -103,11 +103,11 @@ class DcmEngine(
     fun capabilityInfo(): List<CapabilityInfo> = allCapabilities.map { c ->
         val reason = reasonFor(c)
         val cfg = _config.value
-        val levels = c.actions.keys.associate { "${c.id}.$it" to cfg.actionLevel(c, it, ask = confirm != null) }
+        val levels = c.actions.keys.associate { "${c.id}.$it" to cfg.actionLevel(c, it, ask = canAsk) }
         // Disabled actions aren't announced (owner: "they will not be visible if not toggled"): the brain never sees them.
         CapabilityInfo(c.id, c.title, c.description, levels.filterValues { it != Levels.OFF }.keys.sorted(),
-            enabled = cfg.isEnabled(c, confirm != null), available = reason == null, reason = reason, admin = c.requiresElevation,
-            level = cfg.level(c, confirm != null), actionLevels = levels.toSortedMap())
+            enabled = cfg.isEnabled(c, canAsk), available = reason == null, reason = reason, admin = c.requiresElevation,
+            level = cfg.level(c, canAsk), actionLevels = levels.toSortedMap())
     }
 
     /** What the device announces: enabled and usable right now. */
@@ -141,7 +141,7 @@ class DcmEngine(
         saveConfig(c)
         if (old.copy(capabilities = emptyMap()) != c.copy(capabilities = emptyMap())) { stop(); start() }
         if (old.capabilities != c.capabilities || old.levels != c.levels) {
-            allCapabilities.filter { c.isEnabled(it, confirm != null) && !old.isEnabled(it, confirm != null) }.forEach { runCatching { it.onEnabled() } }
+            allCapabilities.filter { c.isEnabled(it, canAsk) && !old.isEnabled(it, canAsk) }.forEach { runCatching { it.onEnabled() } }
             capabilitiesChanged()
         }
     }
@@ -159,6 +159,14 @@ class DcmEngine(
      */
     @Volatile var confirm: (suspend (ConfirmRequest) -> Boolean)? = null
         set(v) { val changed = (field == null) != (v == null); field = v; if (changed) capabilitiesChanged() }
+
+    /**
+     * A device with no screen of its own (the CalDAV / email / Matrix servers): an "ask" action is confirmed on the
+     * owner's screen by the brain instead. Without `_confirmed: true` it fails with "CONFIRM: <what to ask>"; the brain
+     * shows that, and on the owner's OK sends it again with `_confirmed`.
+     */
+    @Volatile var askThroughClient = false
+    private val canAsk get() = confirm != null || askThroughClient
 
     /** Tell the proxy (and the UI) the capability list changed. */
     fun capabilitiesChanged() {
@@ -278,12 +286,15 @@ class DcmEngine(
         val capId = action.substringBefore('.')
         val verb = action.substringAfter('.', "")
         val cap = caps[capId] ?: throw ActionException("unknown capability \"$capId\" (see the \"capabilities\" action)")
-        if (!_config.value.isEnabled(cap, confirm != null)) throw ActionException("capability \"$capId\" is turned off on this device")
+        if (!_config.value.isEnabled(cap, canAsk)) throw ActionException("capability \"$capId\" is turned off on this device")
         reasonFor(cap)?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
         val fn = cap.actions[verb] ?: throw ActionException("\"$capId\" has no action \"$verb\" (has: ${cap.actions.keys.joinToString()})")
-        when (_config.value.actionLevel(cap, verb, ask = confirm != null)) {
+        when (_config.value.actionLevel(cap, verb, ask = canAsk)) {
             Levels.OFF -> throw ActionException("\"$action\" is disabled on this device")
-            Levels.ASK -> {
+            Levels.ASK -> if (confirm == null && askThroughClient) {
+                if (args["_confirmed"] != kotlinx.serialization.json.JsonPrimitive(true))
+                    throw ActionException("CONFIRM: " + ConfirmRequest.describe(action, args))
+            } else {
                 val ask = confirm ?: throw ActionException("\"$action\" needs the owner's OK on this device, and there's no screen here to ask on")
                 val req = ConfirmRequest(action, args, ConfirmRequest.describe(action, args), _config.value.name)
                 log(LogLevel.INFO, "asking the owner: ${req.text}")
