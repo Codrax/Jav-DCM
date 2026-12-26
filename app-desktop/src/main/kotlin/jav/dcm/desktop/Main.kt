@@ -23,7 +23,7 @@ Jav DCM (device control module): lets the Jav proxy (CAP) act on this PC, as thi
 
   --debug-ui              open the realtime debug window
   --dir <folder>          where dcm.conf, the TLS key and the action log live
-                          (default: ~/.config/jav-dcm, Windows: %APPDATA%\jav-dcm)
+                          (default: the folder it runs from)
   --name <name>           device name
   --proxy <url>           dial the proxy: https://proxy.example (port inside the URL), "" = only wait for the proxy
   --listen <port>         listen port for the proxy (default 7730, 0 = off)
@@ -39,7 +39,9 @@ fun main(args: Array<String>) {
     if ("help" in opts) { println(USAGE.trimIndent().lines().filter { !release || ("debug" !in it && "render-png" !in it) }.joinToString("\n")); return }
     if (release && ("debug-ui" in opts || "render-png" in opts)) { System.err.println("The release has no debug window: it runs in the terminal."); exitProcess(2) }
 
-    val dir = File(opts["dir"] ?: defaultDir())
+    // Like the proxy and the knowledge server (owner): its files sit in the folder it runs from, no ~/.config folder.
+    val dir = File(opts["dir"] ?: ".").canonicalFile.apply { mkdirs() }
+    moveFromOldConfigDir(dir)
     val confFile = File(dir, "dcm.conf")
     val caps = desktopCapabilities()
     val host = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("pc")
@@ -101,16 +103,26 @@ fun main(args: Array<String>) {
 }
 
 /**
- * Under sudo, use the invoking user's folder (same uuid/key/TLS identity: the same device, just elevated),
- * and give the files back to that user so a normal run can still read them.
+ * Before 0.1.1 the files lived in ~/.config/jav-dcm (Windows %APPDATA%\jav-dcm): the first start moves them into [dir]
+ * (the same identity, so the proxy's cap.conf entry stays valid) and removes that folder when it's empty. Under sudo,
+ * the invoking user's old folder.
  */
-private fun defaultDir(): String {
+private fun moveFromOldConfigDir(dir: File) {
     val sudoUser = System.getenv("SUDO_USER")?.takeIf { !isWindows && it.isNotBlank() && it != "root" }
-    if (sudoUser != null) {
-        val home = runCatching { File("/etc/passwd").readLines().first { it.startsWith("$sudoUser:") }.split(':')[5] }.getOrNull()
-        if (home != null) return "$home/.config/jav-dcm"
+    val home = sudoUser?.let { u -> runCatching { File("/etc/passwd").readLines().first { it.startsWith("$u:") }.split(':')[5] }.getOrNull() }
+    val old = File(when {
+        isWindows -> (System.getenv("APPDATA") ?: System.getProperty("user.home")) + "\\jav-dcm"
+        home != null -> "$home/.config/jav-dcm"
+        else -> (System.getenv("XDG_CONFIG_HOME")?.ifBlank { null } ?: (System.getProperty("user.home") + "/.config")) + "/jav-dcm"
+    })
+    if (!old.isDirectory || old.canonicalFile == dir || File(dir, "dcm.conf").exists()) return
+    for (f in old.listFiles().orEmpty()) {
+        val to = File(dir, f.name)
+        if (!to.exists()) java.nio.file.Files.move(f.toPath(), to.toPath())
     }
-    return userDir()
+    if (old.list().isNullOrEmpty()) old.delete()
+    println("Moved ${old.path} to ${dir.path}")
+    sudoOwn(*dir.listFiles().orEmpty().filter { it.name.startsWith("dcm") }.toTypedArray())
 }
 
 private fun sudoOwn(vararg files: File) {
@@ -119,10 +131,6 @@ private fun sudoOwn(vararg files: File) {
     if (isWindows || !isElevated) return
     runCatching { ProcessBuilder(listOf("chown", "$uid:$gid") + files.filter { it.exists() }.map { it.absolutePath }).start().waitFor() }
 }
-
-private fun userDir(): String =
-    if (isWindows) (System.getenv("APPDATA") ?: System.getProperty("user.home")) + "\\jav-dcm"
-    else (System.getenv("XDG_CONFIG_HOME")?.ifBlank { null } ?: (System.getProperty("user.home") + "/.config")) + "/jav-dcm"
 
 private fun parseArgs(args: Array<String>): Map<String, String> {
     val flags = setOf("debug-ui", "help", "pairing", "verbose")

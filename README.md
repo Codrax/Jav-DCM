@@ -28,7 +28,7 @@ The desktop release (`cliZip`) is `bin/jav-dcm` (Linux), `bin/jav-dcm.bat` (Wind
 ```bash
 jav-dcm --name "Office PC" --proxy https://proxy.example --listen 7730   # saved in dcm.conf, used on every start
 ```
-Desktop files live in `~/.config/jav-dcm/` (Windows: `%APPDATA%\jav-dcm\`): `dcm.conf`, `dcm-tls.p12`,
+Desktop files live in the folder it runs from (`--dir` to change; like the proxy and the knowledge server): `dcm.conf`, `dcm-tls.p12`,
 `dcm-actions.log`. Flags: `--name`, `--proxy <url>` (the port goes in the URL; `""` = only wait for the proxy),
 `--listen <port>` (0 = off), `--pairing`, `--dir`. `dcm.conf` keeps `proxy=<url>`; the old `proxy_host` + `proxy_port` still load.
 Windows executables (`.exe`/`.msi`) have to be built on Windows: jpackage can't cross-build.

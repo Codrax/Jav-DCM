@@ -86,8 +86,8 @@ There is no root capability. Rights come from how the DCM was started:
 - **Not elevated:** admin capabilities report `needs the DCM to run elevated` and refuse.
 
 The `capabilities` action returns `elevated: true|false` and marks admin capabilities with `admin: true`.
-`info.get` includes `elevated` too. Under `sudo`, the DCM uses the invoking user's
-`~/.config/jav-dcm` (same uuid, key and TLS identity) and gives the files back to that user.
+`info.get` includes `elevated` too. Under `sudo`, the DCM keeps using the files in
+the folder it runs from (same uuid, key and TLS identity) and gives them back to the invoking user.
 Root has no access to the user's desktop session, so notifications and the clipboard may not work while
 elevated.
 

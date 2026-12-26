@@ -45,8 +45,10 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   (owner: "for that make it enable/disable") has no popup: switches only, the per-action defaults don't apply (an enabled
   capability's actions are all on, as before); an "ask" written into dcm.conf by hand is refused there, saying why.
   `filesystem.delete` takes `paths` (several, one popup: "Delete these 3 files and folders?").
-  `~/.config/jav-dcm/` belongs to the desktop CLI alone (owner: the desktop DCM is a CLI, UI only on Android): Javy on the
-  PC has its own device control in `~/.config/javy/dcm/` with its own identity and never reads or writes this folder.
+  Desktop CLI files (owner: "in the same dir, like the CAP app and the others"): dcm.conf, dcm-tls.p12, dcm-actions.log
+  in the folder it runs from (`--dir` to change), no ~/.config folder. 0.1.1's first start moves an old
+  `~/.config/jav-dcm` (Windows %APPDATA%\jav-dcm; under sudo the invoking user's) there and removes it. Javy on the PC
+  has its own device control in `~/.config/javy/dcm/`, apart from the CLI.
 - Capabilities: an owner switch (config/app) AND available (tools present, permission, Shizuku). Only
   those are announced. poweroff/reboot/services/packages/android-* default to off.
 - **No root capability** (owner's call). Elevation comes from how the DCM runs: sudo/root/Windows admin

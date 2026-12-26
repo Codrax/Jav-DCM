@@ -41,7 +41,7 @@ tasks.register<JavaExec>("runDebug") {
 
 // The release (owner: on the desktop it's a CLI): jav-dcm-<version>.zip = bin/jav-dcm (sh) + bin/jav-dcm.bat + lib/*.jar.
 // Plain JVM, so the same zip runs on Linux and Windows with Java 21+ installed (Windows untested).
-val dcmVersion = "0.1.0"
+val dcmVersion = "0.1.1"
 tasks.register<Zip>("cliZip") {
     group = "distribution"
     dependsOn("jar")
