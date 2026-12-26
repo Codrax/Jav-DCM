@@ -10,3 +10,17 @@ captures/
 dcm.conf
 *.p12
 dcm-actions.log
+
+# Logs and temp data (never committed)
+*.log
+hs_err_pid*.log
+replay_pid*.log
+*.part
+*.tmp
+*.temp
+*.swp
+*~
+tmp/
+temp/
+.cache/
+cache/
