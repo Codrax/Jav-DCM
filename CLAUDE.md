@@ -15,7 +15,7 @@ debug-ui/    Compose: DcmDebugScreen + DebugTabs (public: Jav-CAP uses it)
 app-desktop/ JVM host for Linux + Windows: DesktopCapabilities.kt, Main.kt (headless / --debug-ui / --render-png)
              Release (owner: a CLI on the desktop) = `cliZip`: bin/jav-dcm + jav-dcm.bat + lib/*.jar, run with
              -Djav.release=true (no --debug-ui / --render-png). Settings: --name, --proxy <url>, --listen, saved in dcm.conf.
-app-android/ FGS DcmService + DcmHolder (dcm.conf in the app's private files, owner; old prefs copied in once), AndroidCapabilities.kt, ShizukuShell, Grants/SpecialAccess,
+app-android/ FGS DcmService + DcmHolder (dcm.conf in the app's private files, owner), AndroidCapabilities.kt, ShizukuShell, Grants/SpecialAccess,
              MainActivity (Compose, the debug UI: owner, the release has the debug version's UI too), NotificationLook.
              Release signing: local.properties `dcm.signing=<keystore.properties>` (key in the owner's Signing Keys
              folder, com.codrutsoft.jav.dcm), else the debug key.
@@ -46,8 +46,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   capability's actions are all on, as before); an "ask" written into dcm.conf by hand is refused there, saying why.
   `filesystem.delete` takes `paths` (several, one popup: "Delete these 3 files and folders?").
   Desktop CLI files (owner: "in the same dir, like the CAP app and the others"): dcm.conf, dcm-tls.p12, dcm-actions.log
-  in the folder it runs from (`--dir` to change), no ~/.config folder. 0.1.1's first start moves an old
-  `~/.config/jav-dcm` (Windows %APPDATA%\jav-dcm; under sudo the invoking user's) there and removes it. Javy on the PC
+  in the folder it runs from (`--dir` to change), no ~/.config folder; nothing is moved from older places (owner: no
+  other users yet). Javy on the PC
   has its own device control in `~/.config/javy/dcm/`, apart from the CLI.
 - Capabilities: an owner switch (config/app) AND available (tools present, permission, Shizuku). Only
   those are announced. poweroff/reboot/services/packages/android-* default to off.

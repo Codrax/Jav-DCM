@@ -41,7 +41,6 @@ fun main(args: Array<String>) {
 
     // Like the proxy and the knowledge server (owner): its files sit in the folder it runs from, no ~/.config folder.
     val dir = File(opts["dir"] ?: ".").canonicalFile.apply { mkdirs() }
-    moveFromOldConfigDir(dir)
     val confFile = File(dir, "dcm.conf")
     val caps = desktopCapabilities()
     val host = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("pc")
@@ -100,29 +99,6 @@ fun main(args: Array<String>) {
     } else {
         Thread.currentThread().join()
     }
-}
-
-/**
- * Before 0.1.1 the files lived in ~/.config/jav-dcm (Windows %APPDATA%\jav-dcm): the first start moves them into [dir]
- * (the same identity, so the proxy's cap.conf entry stays valid) and removes that folder when it's empty. Under sudo,
- * the invoking user's old folder.
- */
-private fun moveFromOldConfigDir(dir: File) {
-    val sudoUser = System.getenv("SUDO_USER")?.takeIf { !isWindows && it.isNotBlank() && it != "root" }
-    val home = sudoUser?.let { u -> runCatching { File("/etc/passwd").readLines().first { it.startsWith("$u:") }.split(':')[5] }.getOrNull() }
-    val old = File(when {
-        isWindows -> (System.getenv("APPDATA") ?: System.getProperty("user.home")) + "\\jav-dcm"
-        home != null -> "$home/.config/jav-dcm"
-        else -> (System.getenv("XDG_CONFIG_HOME")?.ifBlank { null } ?: (System.getProperty("user.home") + "/.config")) + "/jav-dcm"
-    })
-    if (!old.isDirectory || old.canonicalFile == dir || File(dir, "dcm.conf").exists()) return
-    for (f in old.listFiles().orEmpty()) {
-        val to = File(dir, f.name)
-        if (!to.exists()) java.nio.file.Files.move(f.toPath(), to.toPath())
-    }
-    if (old.list().isNullOrEmpty()) old.delete()
-    println("Moved ${old.path} to ${dir.path}")
-    sudoOwn(*dir.listFiles().orEmpty().filter { it.name.startsWith("dcm") }.toTypedArray())
 }
 
 private fun sudoOwn(vararg files: File) {

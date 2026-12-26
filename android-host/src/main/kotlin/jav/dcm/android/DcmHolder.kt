@@ -18,7 +18,7 @@ import java.net.NetworkInterface
 /**
  * One engine per process, shared by the service and the activities. Config: `dcm.conf` in the app's private files
  * (owner: the same file as the desktop CLI's; private because it holds the pairing key), read with DcmConfigFile.
- * The old SharedPreferences config is copied into it once. Only the Shizuku switch stays in preferences (Android-only).
+ * Only the Shizuku switch stays in preferences (Android-only).
  */
 object DcmHolder {
     private var engine: DcmEngine? = null
@@ -91,25 +91,9 @@ object DcmHolder {
 
     private fun load(ctx: Context, caps: List<jav.dcm.Capability>): DcmConfig {
         val f = confFile(ctx)
-        if (!f.isFile) fromPrefs(ctx)?.let { DcmConfigFile.save(f, it, caps) }
         val (cfg, created) = DcmConfigFile.load(f, "${Build.MANUFACTURER} ${Build.MODEL}")
         if (created) DcmConfigFile.save(f, cfg, caps)
         return cfg
-    }
-
-    /** The config the app kept in SharedPreferences before dcm.conf (null = none): same uuid / key, so the proxy still knows it. */
-    private fun fromPrefs(ctx: Context): DcmConfig? {
-        val p = prefs(ctx)
-        val uuid = p.getString("uuid", null) ?: return null
-        val key = p.getString("key", null) ?: return null
-        return DcmConfig(
-            uuid = uuid, key = key,
-            name = p.getString("name", null) ?: "${Build.MANUFACTURER} ${Build.MODEL}",
-            proxyHost = p.getString("proxyHost", "")!!, proxyPort = p.getInt("proxyPort", 7720),
-            listenHost = "0.0.0.0", listenPort = p.getInt("listenPort", 7730),
-            capabilities = p.all.filterKeys { it.startsWith("cap.") }.mapNotNull { (k, v) -> (v as? Boolean)?.let { k.removePrefix("cap.") to it } }.toMap(),
-            levels = p.all.filterKeys { it.startsWith("lvl.") }.mapNotNull { (k, v) -> (v as? String)?.let { k.removePrefix("lvl.") to jav.dcm.Levels.norm(it) } }.toMap(),
-        )
     }
 
     /** This phone's LAN addresses, for the proxy's `host=`. */
