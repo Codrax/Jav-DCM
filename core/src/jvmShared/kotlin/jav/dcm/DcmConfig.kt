@@ -101,7 +101,7 @@ object Levels {
     fun lower(a: String, b: String) = if (ALL.indexOf(a) <= ALL.indexOf(b)) a else b
 
     val DEFAULTS: Map<String, String> = mapOf(
-        "filesystem.delete" to ASK, "filesystem.write" to ASK,
+        "filesystem.delete" to ASK, "filesystem.write" to ASK, "android.deletetask" to ASK, "calendar.delete" to ASK,
         "process.kill" to ASK, "process.end" to ASK,
         "process.run" to OFF, "terminal" to OFF, "terminal.run" to OFF,
         "services.control" to ASK, "packages.install" to ASK, "packages.remove" to ASK, "packages.upgrade" to ASK,

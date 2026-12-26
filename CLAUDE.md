@@ -122,11 +122,11 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   look in every list unless one is named (`list`); edittask `move_to` moves. Due date and reminder are separate (owner): a
   due date also adds a "when due" reminder (relative_due, offset 0: it follows the date); `reminder` = a timed one
   (date_time), replacing the earlier timed ones; "none" clears either.
-- `android.deletetask` / `android.viewlists` (owner): delete by name with no popup ("it's a reminder"); priority words
+- `android.deletetask` / `android.viewlists` (owner): delete by name, Ask by default (owner: a popup first); priority words
   (normal = medium, maximum = high …) are mapped.
 - **Calendar** (owner: "as feature complete as the tasks one"): capability `calendar` (off by default, READ/WRITE_CALENDAR),
   Calendar.kt (`PhoneCalendar`, CalendarContract: every synced calendar). calendars / view / create / edit / delete; events
   by title (the next one from now, else the latest; a year each way). Reminders are a list per event (minutes before:
   "10m, 1h, 1d"): `reminders` replaces all ("none" = none), `add_reminders`, `remove_reminders` (or "all"). New events: the
   calendar named, else the one picked in Javy (prefs "dcm_calendar"), else the primary one. Delete = the whole event
-  (every occurrence of a repeating one).
+  (every occurrence of a repeating one), Ask by default.
