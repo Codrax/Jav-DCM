@@ -81,6 +81,11 @@ class TlsIdentity private constructor(private val keyStore: KeyStore, private va
     companion object {
         private const val ALIAS = "jav"
 
+        /** The fingerprint of the first certificate in a PEM file (a Let's Encrypt fullchain.pem: the site's own), or null. */
+        fun fingerprintOfPem(file: java.io.File): String? = runCatching {
+            file.inputStream().use { java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate }
+        }.getOrNull()?.let { fingerprint(it) }
+
         fun fingerprint(cert: X509Certificate): String =
             MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString(":") { "%02X".format(it) }
 

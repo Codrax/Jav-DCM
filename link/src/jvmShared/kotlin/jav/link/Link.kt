@@ -141,8 +141,15 @@ class Link private constructor(
         ): Link = handshake(SocketFrameChannel(socket), serverFingerprint, local, dialedByDevice, timeoutMs)
 
         /** The same over any [FrameChannel] (a WebSocket on the proxy's HTTPS port). */
+        /**
+         * [frontFingerprints] (proxy side, device-dialed links): certificates of a TLS front such as nginx (owner: the proxy
+         * behind nginx with a Let's Encrypt certificate). The device then saw the front's certificate, not ours: the proxy
+         * reads the device's proof first, finds which certificate it was made with ([serverFingerprint] or one of these)
+         * and answers with the same. A man in the middle has yet another certificate, so neither matches.
+         */
         suspend fun handshake(
             channel: FrameChannel, serverFingerprint: String, local: LocalSide, dialedByDevice: Boolean, timeoutMs: Int = 10_000,
+            frontFingerprints: () -> List<String> = { emptyList() },
         ): Link = withContext(Dispatchers.IO) {
             val remote = channel.remoteAddress
             suspend fun send(f: Frame) = channel.send(LinkJson.encodeToString(Frame.serializer(), f))
@@ -181,10 +188,20 @@ class Link private constructor(
                 }
                 val (deviceNonce, proxyNonce) = if (myRole == Roles.DEVICE) myNonce to peerNonce else peerNonce to myNonce
                 val peerRole = if (myRole == Roles.DEVICE) Roles.PROXY else Roles.DEVICE
-                send(Frame("auth", mac = Auth.mac(key, myRole, deviceNonce, proxyNonce, serverFingerprint)))
-                val auth = read("auth")
-                val expected = Auth.mac(key, peerRole, deviceNonce, proxyNonce, serverFingerprint)
-                if (auth.mac == null || !Auth.equal(auth.mac, expected)) fail("authentication failed (wrong key, or someone in the middle)")
+                val fronts = if (local is LocalSide.Proxy && dialedByDevice) frontFingerprints() else emptyList()
+                if (fronts.isEmpty()) {
+                    send(Frame("auth", mac = Auth.mac(key, myRole, deviceNonce, proxyNonce, serverFingerprint)))
+                    val auth = read("auth")
+                    val expected = Auth.mac(key, peerRole, deviceNonce, proxyNonce, serverFingerprint)
+                    if (auth.mac == null || !Auth.equal(auth.mac, expected)) fail("authentication failed (wrong key, or someone in the middle)")
+                } else {
+                    // The device proves itself first (it sends without waiting); then we answer with the certificate it saw.
+                    val auth = read("auth")
+                    val seen = (listOf(serverFingerprint) + fronts).firstOrNull { fp ->
+                        auth.mac != null && Auth.equal(auth.mac, Auth.mac(key, peerRole, deviceNonce, proxyNonce, fp))
+                    } ?: fail("authentication failed (wrong key, or someone in the middle)")
+                    send(Frame("auth", mac = Auth.mac(key, myRole, deviceNonce, proxyNonce, seen)))
+                }
                 send(Frame("ready"))
                 read("ready")
                 Link(channel, peer, dialedByDevice, remote)
