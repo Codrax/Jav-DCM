@@ -75,6 +75,7 @@ Enable select in the app) that are usable right now. `ask` actions wait for the 
 | `services` **(admin)** | `list`, `status {name}`, `control {name, op: start\|stop\|restart\|enable\|disable}` | systemctl / sc — **off by default** | – |
 | `packages` **(admin)** | `install {package\|packages[]}`, `remove {…}`, `upgrade` | pacman / apt-get / dnf / zypper / winget — **off by default** | – |
 | `android-install` | `apk {base64\|path}`, `uninstall {package}` | – | Shizuku `pm` — **off by default** |
+| `android` (Tasks.org) | `createtask {title, notes?, due?, priority?}`, `viewtasks {search?, done?, limit?}`, `edittask {task, title?, notes?, due?, priority?, done?}` | – | Tasks.org's READ_TASKS + WRITE_TASKS — **off by default**; due = local `YYYY-MM-DD` (all day) or `YYYY-MM-DDTHH:MM`, priority high / medium / low / none, `task` = title (part) or id |
 | `android-contacts` | `search {query?, limit?}` | – | READ_CONTACTS — **off by default** |
 | `android-call` | `dial {number}`, `end` | – | CALL_PHONE — **off by default** |
 | `android-message` | `send {to, text}`, `list {box?, limit?}` | – | SMS — **off by default** |

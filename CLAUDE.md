@@ -112,3 +112,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   `filesystem.search` (shared), `process.end {name}` (PC; the phone has `launch.close`), `terminal.run` (off by default,
   visible to the brain, unlike the hidden `process.run`), `window.desktop` takes `to` = number, name, next or previous.
 
+- **Tasks.org** (owner: a permission like Shizuku's, actions `android.createtask` / `viewtasks` / `edittask`): capability id
+  `android` (off by default), Tasks.org's own runtime permissions READ_TASKS + WRITE_TASKS, its content provider
+  `content://org.tasks.api/v0/tasks` (TasksOrg.kt; dates epoch ms there, local `YYYY-MM-DD` / `YYYY-MM-DDTHH:MM` here;
+  search is a regex, so the owner's words are escaped). Unavailable when Tasks.org isn't installed or has no API. Empty
+  arguments mean "not given" (the brain's grammar sends every key), "none" clears notes / due.

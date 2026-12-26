@@ -302,6 +302,17 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 "uninstall" to act { a -> result("output" to shizuku("pm uninstall ${shellQuote(a.str("package"))}").text.trim()) },
             )
         },
+        // Tasks.org (owner: its own permission, like Shizuku's): android.createtask / viewtasks / edittask.
+        object : AndroidCapability(ctx, "android", "Tasks (Tasks.org)", "Create, view and edit your Tasks.org tasks", enabledByDefault = false,
+            permissions = listOf(TasksOrg.READ, TasksOrg.WRITE)) {
+            override fun extraReason(): String? = when {
+                !TasksOrg.installed(ctx) -> "Tasks.org isn't installed"
+                !TasksOrg.hasApi(ctx) -> "this Tasks.org has no API for other apps: update it"
+                else -> null
+            }
+            override fun unavailableReason(): String? = if (!TasksOrg.installed(ctx)) "Tasks.org isn't installed" else super.unavailableReason()
+            override val actions = TasksOrg.actions(ctx)
+        },
         object : AndroidCapability(ctx, "android-contacts", "Contacts", "Search contacts and their numbers", enabledByDefault = false,
             permissions = listOf(Manifest.permission.READ_CONTACTS)) {
             override val actions = mapOf("search" to act { a ->
