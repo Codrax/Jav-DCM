@@ -40,13 +40,16 @@ data class DcmConfig(
 
     /**
      * One action's level: its own setting (else the default), never above its capability's. [ask] = the host can show a
-     * confirm popup (Javy). Without one (the standalone DCM: switches, Enable / Disable only, owner) the per-action
-     * defaults don't apply and an enabled capability's actions are all on, as before the levels.
+     * confirm popup (Javy). Without one (the standalone DCM: switches, Enable / Disable only, owner) an action whose
+     * default is Ask is off until the owner switches it on; the rest follow their capability.
      */
     fun actionLevel(c: Capability, verb: String, ask: Boolean = true): String {
         val cap = level(c, ask)
         if (cap == Levels.OFF) return Levels.OFF
-        val own = levels["${c.id}.$verb"]?.let(Levels::norm) ?: (if (ask) Levels.DEFAULTS["${c.id}.$verb"] else null) ?: Levels.ON
+        // Without a popup an Ask default is off (owner: the standalone DCM can't ask, so delete / write / kill … stay off
+        // until switched on).
+        val def = Levels.DEFAULTS["${c.id}.$verb"]
+        val own = levels["${c.id}.$verb"]?.let(Levels::norm) ?: (if (!ask && def == Levels.ASK) Levels.OFF else def) ?: Levels.ON
         return Levels.lower(cap, own)
     }
 
@@ -180,8 +183,10 @@ object DcmConfigFile {
                 appendLine((if (set) "" else "#") + "${cap.id}=${c.level(cap, ask)}")
                 for (verb in cap.actions.keys.sorted()) {
                     val k = "${cap.id}.$verb"
-                    // Only what the owner set: "ask" needs a popup, which only Javy has (its defaults live in Levels.DEFAULTS).
+                    // What the owner set. Without a popup the Ask defaults are off: shown commented (#filesystem.delete=off)
+                    // so the owner sees what to switch on; "ask" is never written for a host that can't ask.
                     c.levels[k]?.let { appendLine("$k=${Levels.norm(it)}") }
+                        ?: if (!ask && Levels.DEFAULTS[k] == Levels.ASK) appendLine("#$k=off") else Unit
                 }
             }
         })

@@ -75,7 +75,9 @@ class LevelsTest {
         assertEquals(Levels.ASK, askAll.actionLevel(fs, "delete"), "never above its capability")
         assertEquals(Levels.ON, c.copy(levels = mapOf("filesystem.delete" to "on")).actionLevel(fs, "delete"))
         // No popup (the standalone DCM): switches only, an enabled capability's actions are all on.
-        assertEquals(Levels.ON, c.actionLevel(fs, "delete", ask = false))
+        assertEquals(Levels.OFF, c.actionLevel(fs, "delete", ask = false), "no popup: an Ask default is off")
+        assertEquals(Levels.ON, c.actionLevel(fs, "read", ask = false))
+        assertEquals(Levels.ON, c.copy(levels = mapOf("filesystem.delete" to "on")).actionLevel(fs, "delete", ask = false))
         // Power off: Ask with Javy's popup, off without one (it used to count as on there).
         val power = object : Capability("poweroff", "Power off", "", enabledByDefault = false) { override val actions = emptyMap<String, Action>() }
         assertEquals(Levels.ASK, c.level(power)); assertEquals(Levels.OFF, c.level(power, ask = false))
