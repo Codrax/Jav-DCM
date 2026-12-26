@@ -34,11 +34,15 @@ data class DcmConfig(
         ?: capabilities[c.id]?.let { if (it) Levels.ON else Levels.OFF }
         ?: Levels.DEFAULTS[c.id] ?: if (c.enabledByDefault) Levels.ON else Levels.OFF
 
-    /** One action's level: its own setting (else the default), never above its capability's. */
-    fun actionLevel(c: Capability, verb: String): String {
-        val cap = level(c)
+    /**
+     * One action's level: its own setting (else the default), never above its capability's. [ask] = the host can show a
+     * confirm popup (Javy). Without one (the standalone DCM: switches, Enable / Disable only, owner) the per-action
+     * defaults don't apply and an enabled capability's actions are all on, as before the levels.
+     */
+    fun actionLevel(c: Capability, verb: String, ask: Boolean = true): String {
+        val cap = level(c).let { if (!ask && it == Levels.ASK && c.id !in levels) Levels.ON else it }
         if (cap == Levels.OFF) return Levels.OFF
-        val own = levels["${c.id}.$verb"]?.let(Levels::norm) ?: Levels.DEFAULTS["${c.id}.$verb"] ?: Levels.ON
+        val own = levels["${c.id}.$verb"]?.let(Levels::norm) ?: (if (ask) Levels.DEFAULTS["${c.id}.$verb"] else null) ?: Levels.ON
         return Levels.lower(cap, own)
     }
 
@@ -145,7 +149,8 @@ object DcmConfigFile {
                 appendLine("${cap.id}=${c.level(cap)}")
                 for (verb in cap.actions.keys.sorted()) {
                     val k = "${cap.id}.$verb"
-                    if (k in c.levels || k in Levels.DEFAULTS) appendLine("$k=${c.levels[k]?.let(Levels::norm) ?: Levels.DEFAULTS.getValue(k)}")
+                    // Only what the owner set: "ask" needs a popup, which only Javy has (its defaults live in Levels.DEFAULTS).
+                    c.levels[k]?.let { appendLine("$k=${Levels.norm(it)}") }
                 }
             }
         })

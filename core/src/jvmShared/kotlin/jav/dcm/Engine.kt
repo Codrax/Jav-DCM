@@ -103,7 +103,7 @@ class DcmEngine(
     fun capabilityInfo(): List<CapabilityInfo> = allCapabilities.map { c ->
         val reason = reasonFor(c)
         val cfg = _config.value
-        val levels = c.actions.keys.associate { "${c.id}.$it" to cfg.actionLevel(c, it) }
+        val levels = c.actions.keys.associate { "${c.id}.$it" to cfg.actionLevel(c, it, ask = confirm != null) }
         // Disabled actions aren't announced (owner: "they will not be visible if not toggled"): the brain never sees them.
         CapabilityInfo(c.id, c.title, c.description, levels.filterValues { it != Levels.OFF }.keys.sorted(),
             enabled = cfg.isEnabled(c), available = reason == null, reason = reason, admin = c.requiresElevation,
@@ -158,6 +158,7 @@ class DcmEngine(
      * so "ask" actions are refused. Times out after [ConfirmRequest.timeoutMs] as a no.
      */
     @Volatile var confirm: (suspend (ConfirmRequest) -> Boolean)? = null
+        set(v) { val changed = (field == null) != (v == null); field = v; if (changed) capabilitiesChanged() }
 
     /** Tell the proxy (and the UI) the capability list changed. */
     fun capabilitiesChanged() {
@@ -280,7 +281,7 @@ class DcmEngine(
         if (!_config.value.isEnabled(cap)) throw ActionException("capability \"$capId\" is turned off on this device")
         reasonFor(cap)?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
         val fn = cap.actions[verb] ?: throw ActionException("\"$capId\" has no action \"$verb\" (has: ${cap.actions.keys.joinToString()})")
-        when (_config.value.actionLevel(cap, verb)) {
+        when (_config.value.actionLevel(cap, verb, ask = confirm != null)) {
             Levels.OFF -> throw ActionException("\"$action\" is disabled on this device")
             Levels.ASK -> {
                 val ask = confirm ?: throw ActionException("\"$action\" needs the owner's OK on this device, and there's no screen here to ask on")

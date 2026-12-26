@@ -74,6 +74,9 @@ class LevelsTest {
         val askAll = c.copy(levels = mapOf("filesystem" to "ask", "filesystem.delete" to "on"))
         assertEquals(Levels.ASK, askAll.actionLevel(fs, "delete"), "never above its capability")
         assertEquals(Levels.ON, c.copy(levels = mapOf("filesystem.delete" to "on")).actionLevel(fs, "delete"))
+        // No popup (the standalone DCM): switches only, an enabled capability's actions are all on.
+        assertEquals(Levels.ON, c.actionLevel(fs, "delete", ask = false))
+        assertEquals(Levels.OFF, off.actionLevel(fs, "delete", ask = false))
         // The old switches still count until a level is set.
         assertEquals(Levels.OFF, c.copy(capabilities = mapOf("filesystem" to false)).level(fs))
     }
@@ -101,7 +104,6 @@ class AskTest {
         val id = jav.link.TlsIdentity.loadOrCreate(File(home, "id.p12"), "test")
         val e = DcmEngine(DcmConfig("123e4567-e89b-42d3-a456-426614174000", "k".repeat(32), "PC"), id, "linux", listOf(FilesystemCapability(home)))
         val args = JsonObject(mapOf("paths" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("~/a.txt"), JsonPrimitive("~/b.txt")))))
-        assertFailsWith<ActionException> { e.run("filesystem.delete", args) }   // no screen to ask on
         var asked = ""
         e.confirm = { asked = it.text; false }
         assertFailsWith<ActionException> { e.run("filesystem.delete", args) }

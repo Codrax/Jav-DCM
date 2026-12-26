@@ -37,8 +37,9 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   Android prefs `lvl.*`; the old `[capabilities]` true/false still read). An action is never above its capability.
   Defaults (`Levels.DEFAULTS`, owner): Ask for filesystem.delete / write, process.kill / end, services, packages,
   poweroff, reboot; Disable for terminal, process.run, android-install. Disabled actions aren't announced. Ask =
-  `DcmEngine.confirm` (the host shows a popup: Javy on the PC and phone; 60 s without an answer = no); a DCM with no
-  screen (headless desktop, the standalone apps for now) refuses Ask actions with a message saying so.
+  `DcmEngine.confirm` (the host shows a popup: Javy on the PC and phone; 60 s without an answer = no). The standalone DCM
+  (owner: "for that make it enable/disable") has no popup: switches only, the per-action defaults don't apply (an enabled
+  capability's actions are all on, as before); an "ask" written into dcm.conf by hand is refused there, saying why.
   `filesystem.delete` takes `paths` (several, one popup: "Delete these 3 files and folders?").
 - Capabilities: an owner switch (config/app) AND available (tools present, permission, Shizuku). Only
   those are announced. poweroff/reboot/services/packages/android-* default to off.
