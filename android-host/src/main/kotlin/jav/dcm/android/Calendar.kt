@@ -26,8 +26,8 @@ import java.time.format.DateTimeFormatter
 
 /**
  * The phone's calendar (owner: "view events, edit them, delete them", as complete as the tasks): Android's
- * CalendarContract, so every calendar the phone syncs (Google, DAVx5, Samsung). Capability `calendar`: calendars, view,
- * create, edit, delete; reminders are a list per event ("10m, 1h, 1d" before it), added, removed or replaced.
+ * CalendarContract, so every calendar the phone syncs (Google, DAVx5, Samsung). Capability `calendar`: viewcalendars,
+ * viewevents, viewevent, createevent, editevent, deleteevent (owner's names); reminders are a list per event ("10m, 1h, 1d" before it), added, removed or replaced.
  * Dates are local "YYYY-MM-DD" (all day) or "YYYY-MM-DDTHH:MM".
  */
 object PhoneCalendar {
@@ -187,7 +187,7 @@ object PhoneCalendar {
 
     fun actions(ctx: Context) = mapOf(
         // Every calendar on the phone, which can take events, and where new ones go.
-        "calendars" to act { _ ->
+        "viewcalendars" to act { _ ->
             val (all, target) = withContext(Dispatchers.IO) { calendars(ctx) to runCatching { calendarFor(ctx, null) }.getOrNull() }
             result("calendars" to all.map { c -> buildMap<String, Any?> {
                 put("name", c.name); put("account", c.account)
@@ -197,7 +197,7 @@ object PhoneCalendar {
             } })
         },
         // from? to? (dates; default today … 7 days on), search?, calendar?
-        "view" to act { a ->
+        "viewevents" to act { a ->
             val today = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
             val from = a.strOrNull("from")?.trim()?.takeIf { it.isNotEmpty() }?.let { parse(it).first } ?: today
             val to = a.strOrNull("to")?.trim()?.takeIf { it.isNotEmpty() }?.let { val (ms, day) = parse(it); if (day) ms + 86_400_000L else ms }
@@ -210,8 +210,14 @@ object PhoneCalendar {
             result("events" to withContext(Dispatchers.IO) { hits.take(a.intOr("limit", 40).coerceIn(1, 100)).map { it.map(ctx, names) } },
                 "total" to hits.size, "from" to fmt(from, false), "to" to fmt(to, false))
         },
+        // event (its title), calendar? — one event, every detail (notes in full).
+        "viewevent" to act { a ->
+            val (ev, names) = withContext(Dispatchers.IO) { resolve(ctx, a.str("event"), a.strOrNull("calendar")) to calendars(ctx).associate { it.id to it.name } }
+            val notes = ev.notes
+            result("event" to withContext(Dispatchers.IO) { ev.map(ctx, names) + listOfNotNull(notes?.let { "notes" to it.take(3000) }) })
+        },
         // title, start, end?, location?, notes?, reminders? ("10m, 1h"), calendar?
-        "create" to act { a ->
+        "createevent" to act { a ->
             val title = a.str("title").trim().ifEmpty { throw ActionException("missing argument \"title\"") }
             val v = ContentValues().apply { texts(a); times(a, null) }
             if (!v.containsKey(Events.DTSTART)) throw ActionException("missing argument \"start\"")
@@ -225,7 +231,7 @@ object PhoneCalendar {
         },
         // event (its title), calendar? (only that one), then what changes: title?, start?, end?, location?, notes? ("none"
         // clears), move_to? (another calendar), reminders? (replace them all; "none" removes all), add_reminders?, remove_reminders?
-        "edit" to act { a ->
+        "editevent" to act { a ->
             val ev = withContext(Dispatchers.IO) { resolve(ctx, a.str("event"), a.strOrNull("calendar")) }
             val v = ContentValues().apply { texts(a); times(a, ev) }
             given(a.strOrNull("move_to"))?.let { n -> v.put(Events.CALENDAR_ID, withContext(Dispatchers.IO) { namedCalendar(ctx, n, writable = true) }.id) }
@@ -251,7 +257,7 @@ object PhoneCalendar {
                 "fields" to v.keySet().sorted())
         },
         // event (its title), calendar? — the whole event (every occurrence of a repeating one).
-        "delete" to act { a ->
+        "deleteevent" to act { a ->
             val ev = withContext(Dispatchers.IO) { resolve(ctx, a.str("event"), a.strOrNull("calendar")) }
             val n = withContext(Dispatchers.IO) { ctx.contentResolver.delete(ContentUris.withAppendedId(Events.CONTENT_URI, ev.id), null, null) }
             if (n == 0) throw ActionException("the calendar didn't delete \"${ev.title}\" (a read-only calendar?)")

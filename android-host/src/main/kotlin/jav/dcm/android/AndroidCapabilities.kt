@@ -332,7 +332,7 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 "uninstall" to act { a -> result("output" to shizuku("pm uninstall ${shellQuote(a.str("package"))}").text.trim()) },
             )
         },
-        // The phone's calendar (owner: as complete as the tasks): calendar.calendars / view / create / edit / delete.
+        // The phone's calendar (owner: as complete as the tasks): calendar.viewcalendars / viewevents / viewevent / createevent / editevent / deleteevent.
         object : AndroidCapability(ctx, "calendar", "Calendar", "View, add, change and delete your calendar events", enabledByDefault = false,
             permissions = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) {
             override val actions = PhoneCalendar.actions(ctx)
@@ -348,22 +348,10 @@ fun androidCapabilities(ctx: Context): List<Capability> {
             override fun unavailableReason(): String? = if (!TasksOrg.installed(ctx)) "Tasks.org isn't installed" else super.unavailableReason()
             override val actions = TasksOrg.actions(ctx)
         },
-        object : AndroidCapability(ctx, "android-contacts", "Contacts", "Search contacts and their numbers", enabledByDefault = false,
-            permissions = listOf(Manifest.permission.READ_CONTACTS)) {
-            override val actions = mapOf("search" to act { a ->
-                val q = a.strOrNull("query").orEmpty()
-                val P = ContactsContract.CommonDataKinds.Phone::class
-                val rows = mutableListOf<Map<String, Any?>>()
-                withContext(Dispatchers.IO) {
-                    ctx.contentResolver.query(
-                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.TYPE),
-                        if (q.isEmpty()) null else "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", if (q.isEmpty()) null else arrayOf("%$q%"),
-                        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
-                    )?.use { c -> while (c.moveToNext() && rows.size < a.intOr("limit", 50)) rows += mapOf("name" to c.getString(0), "number" to c.getString(1), "type" to c.getInt(2)) }
-                }
-                result("contacts" to rows)
-            })
+        // Contacts (owner: lists like the calendar's; find, create (Ask), edit (Ask), delete (off by default)).
+        object : AndroidCapability(ctx, "contacts", "Contacts", "Find, add, change and delete your contacts", enabledByDefault = false,
+            permissions = listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)) {
+            override val actions = PhoneContacts.actions(ctx)
         },
         object : AndroidCapability(ctx, "android-call", "Phone calls", "Place and end calls", enabledByDefault = false,
             permissions = listOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)) {
@@ -433,7 +421,7 @@ private suspend fun Context.resolveContact(who: String): Pair<String, String> = 
     val w = who.trim()
     if (w.count { it.isDigit() } >= 3 && w.all { it.isDigit() || it in "+-() .#*" }) return@withContext w to w
     if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
-        throw ActionException("can't look up \"$w\": contacts access is off (turn on Contacts in Jav DCM)")
+        throw ActionException("can't look up \"$w\": contacts access is off (turn on Contacts)")
     val P = ContactsContract.CommonDataKinds.Phone::class.java
     val rows = mutableListOf<Triple<String, String, Int>>()
     contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,

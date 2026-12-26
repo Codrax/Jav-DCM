@@ -125,8 +125,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - `android.deletetask` / `android.viewlists` (owner): delete by name, Ask by default (owner: a popup first); priority words
   (normal = medium, maximum = high …) are mapped.
 - **Calendar** (owner: "as feature complete as the tasks one"): capability `calendar` (off by default, READ/WRITE_CALENDAR),
-  Calendar.kt (`PhoneCalendar`, CalendarContract: every synced calendar). calendars / view / create / edit / delete; events
-  by title (the next one from now, else the latest; a year each way). Reminders are a list per event (minutes before:
+  Calendar.kt (`PhoneCalendar`, CalendarContract: every synced calendar). viewcalendars / viewevents / viewevent / createevent / editevent /
+  deleteevent (owner's names, 2026-12-27); events by title (the next one from now, else the latest; a year each way). Reminders are a list per event (minutes before:
   "10m, 1h, 1d"): `reminders` replaces all ("none" = none), `add_reminders`, `remove_reminders` (or "all"). New events: the
   calendar named, else the one picked in Javy (prefs "dcm_calendar"), else the primary one. Delete = the whole event
   (every occurrence of a repeating one), Ask by default.
@@ -143,3 +143,7 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   KDE (owner: "the KDE progress bar and one notification"): Plasma's job tracker instead (KdeJobs.kt, org.kde.JobViewServer
   over dbus-java, the entry Dolphin's transfers get); no notify-send then. Plasma drops an entry when the D-Bus connection
   that made it closes: one connection stays open (one-off gdbus calls lost it at once).
+- **Contacts** (owner: "contacts should have the stuff like calendar"): capability `contacts` (Contacts.kt, `PhoneContacts`;
+  replaces the old `android-contacts.search`): viewlists (accounts + "Phone"), viewcontacts (search by name, number,
+  email, company), createcontact (Ask), editcontact (Ask), deletecontact (off by default). New contacts: the list named,
+  else the one picked in Javy (prefs "dcm_contacts"), else the biggest. `android-call.dial` / SMS still look names up.
