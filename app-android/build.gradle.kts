@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -8,12 +11,29 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
-        // Same ID for debug and release: same app, debug just adds the debug UI.
+        // Same ID for debug and release: the same app with the same UI (owner: the release has the debug version's UI).
         applicationId = "com.codrutsoft.jav.dcm"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    // Release signing: local.properties `dcm.signing=/path/to/keystore.properties` (storeFile, storePassword, keyAlias,
+    // keyPassword), kept outside the repo. Without it the release APK is signed with the debug key.
+    val signingProps = Properties().also { p ->
+        val local = rootProject.file("local.properties")
+        if (local.isFile) local.inputStream().use { p.load(it) }
+    }.getProperty("dcm.signing")?.let { File(it) }?.takeIf { it.isFile }?.let { f ->
+        Properties().also { p -> f.inputStream().use { p.load(it) } }
+    }
+    signingConfigs {
+        if (signingProps != null) create("release") {
+            storeFile = file(signingProps.getProperty("storeFile"))
+            storePassword = signingProps.getProperty("storePassword")
+            keyAlias = signingProps.getProperty("keyAlias")
+            keyPassword = signingProps.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
@@ -23,8 +43,7 @@ android {
         release {
             isMinifyEnabled = false
             resValue("string", "app_name", "Jav DCM")
-            // TODO: real signing config. Debug key for now so the APK installs.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -48,8 +67,7 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
-    // Release builds ship without Compose or the debug UI.
-    debugImplementation(project(":debug-ui"))
-    debugImplementation(libs.androidx.activity.compose)
-    releaseCompileOnly(libs.compose.runtime)
+    // Both builds have the UI (owner).
+    implementation(project(":debug-ui"))
+    implementation(libs.androidx.activity.compose)
 }

@@ -118,3 +118,23 @@ class AskTest {
         e.close(); home.deleteRecursively(); Unit
     }
 }
+
+class ProxyUrlTest {
+    private val c = DcmConfig(uuid = "u", name = "n", key = "k")
+    @Test fun urls() {
+        kotlin.test.assertEquals("x.example" to 443, c.withProxyUrl("https://x.example/").let { it.proxyHost to it.proxyPort })
+        kotlin.test.assertEquals("x.example" to 7720, c.withProxyUrl("wss://x.example:7720/device").let { it.proxyHost to it.proxyPort })
+        kotlin.test.assertEquals("10.0.0.2" to 7720, c.withProxyUrl("10.0.0.2").let { it.proxyHost to it.proxyPort })
+        kotlin.test.assertEquals("", c.withProxyUrl("  ").proxyHost)
+        kotlin.test.assertEquals("https://x.example", c.withProxyUrl("https://x.example").proxyUrl())
+        kotlin.test.assertEquals("https://x.example:7720", c.withProxyUrl("x.example:7720").proxyUrl())
+        for (bad in listOf("not a url://", "a b", "host:99999")) kotlin.test.assertFailsWith<IllegalArgumentException>(bad) { c.withProxyUrl(bad) }
+    }
+    @Test fun oldKeysStillLoad() {
+        val f = java.io.File.createTempFile("dcm", ".conf").apply { deleteOnExit() }
+        f.writeText("[dcm]\nuuid=u\nname=n\nkey=k\nproxy_host=old.example\nproxy_port=7720\n")
+        kotlin.test.assertEquals("https://old.example:7720", DcmConfigFile.load(f, "h").first.proxyUrl())
+        f.writeText("[dcm]\nuuid=u\nname=n\nkey=k\nproxy=https://new.example\n")
+        kotlin.test.assertEquals("new.example" to 443, DcmConfigFile.load(f, "h").first.let { it.proxyHost to it.proxyPort })
+    }
+}

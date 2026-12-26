@@ -148,23 +148,20 @@ private fun PairingCard(engine: DcmEngine) {
 private fun ConfigCard(engine: DcmEngine) {
     val c by engine.config.collectAsState()
     var name by remember(c) { mutableStateOf(c.name) }
-    var host by remember(c) { mutableStateOf(c.proxyHost) }
-    var port by remember(c) { mutableStateOf(c.proxyPort.toString()) }
+    var proxy by remember(c) { mutableStateOf(c.proxyUrl()) }
     var listen by remember(c) { mutableStateOf(c.listenPort.toString()) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Connection", style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("device name") }, singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(host, { host = it }, Modifier.weight(2f), label = { Text("proxy host (empty = wait)") }, singleLine = true)
-                OutlinedTextField(port, { port = it }, Modifier.weight(1f), label = { Text("port") }, singleLine = true)
-            }
+            var bad by remember(c) { mutableStateOf<String?>(null) }
+            OutlinedTextField(proxy, { proxy = it; bad = null }, Modifier.fillMaxWidth(), singleLine = true, isError = bad != null,
+                label = { Text(bad ?: "proxy URL, e.g. https://proxy.example (empty = wait for the proxy)") })
             OutlinedTextField(listen, { listen = it }, Modifier.fillMaxWidth(), label = { Text("listen port for the proxy (0 = off)") }, singleLine = true)
             Button(onClick = {
-                engine.updateConfig(c.copy(
-                    name = name.trim().ifEmpty { c.name }, proxyHost = host.trim(),
-                    proxyPort = port.toIntOrNull() ?: c.proxyPort, listenPort = listen.toIntOrNull() ?: c.listenPort,
-                ))
+                runCatching { c.withProxyUrl(proxy) }.onFailure { bad = it.message }.onSuccess { withProxy ->
+                    engine.updateConfig(withProxy.copy(name = name.trim().ifEmpty { c.name }, listenPort = listen.toIntOrNull()?.takeIf { it in 0..65535 } ?: c.listenPort))
+                }
             }) { Text("Apply") }
         }
     }

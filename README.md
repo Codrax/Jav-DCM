@@ -12,7 +12,7 @@ optional **Shizuku** for shell-level actions), servers.
   `launch`, `poweroff`, `reboot`, … plus `android-install`, `android-contacts`, `android-call`,
   `android-message` on phones. Risky ones are off by default.
 - **Run it elevated** (`sudo`, or as administrator) and the admin capabilities (`services`, `packages`) unlock.
-- Realtime debug UI in debug builds: Dashboard / Settings / Logs.
+- On Android, one UI in both builds: Dashboard / Settings / Logs. On the desktop the release is a CLI.
 
 ![debug UI](docs/debug-ui.png)
 
@@ -20,9 +20,15 @@ optional **Shizuku** for shell-level actions), servers.
 ```bash
 ./gradlew :app-desktop:run                 # headless; prints the pairing block on first start
 ./gradlew :app-desktop:runDebug            # with the debug window
-./gradlew :app-desktop:createDistributable # standalone app with its own JRE: app-desktop/build/compose/binaries/main/app/jav-dcm/bin/jav-dcm
-./gradlew :app-android:installDebug        # Android (debug UI); assembleRelease for the plain app
+./gradlew :app-desktop:cliZip              # the desktop release: app-desktop/build/dist/jav-dcm-<version>.zip
+./gradlew :app-android:installDebug        # Android; assembleRelease for the signed release
+```
+The desktop release (`cliZip`) is `bin/jav-dcm` (Linux), `bin/jav-dcm.bat` (Windows) and `lib/*.jar`: it needs Java 21+
+(`JAVA_HOME` or `java` on the PATH) and has no window. Windows is untested.
+```bash
+jav-dcm --name "Office PC" --proxy https://proxy.example --listen 7730   # saved in dcm.conf, used on every start
 ```
 Desktop files live in `~/.config/jav-dcm/` (Windows: `%APPDATA%\jav-dcm\`): `dcm.conf`, `dcm-tls.p12`,
-`dcm-actions.log`. Flags: `--proxy host[:port]`, `--listen <port>`, `--name`, `--pairing`, `--dir`.
+`dcm-actions.log`. Flags: `--name`, `--proxy <url>` (the port goes in the URL; `""` = only wait for the proxy),
+`--listen <port>` (0 = off), `--pairing`, `--dir`. `dcm.conf` keeps `proxy=<url>`; the old `proxy_host` + `proxy_port` still load.
 Windows executables (`.exe`/`.msi`) have to be built on Windows: jpackage can't cross-build.

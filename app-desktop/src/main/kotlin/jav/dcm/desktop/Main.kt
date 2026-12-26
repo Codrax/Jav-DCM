@@ -24,28 +24,31 @@ Jav DCM (device control module): lets the Jav proxy (CAP) act on this PC, as thi
   --debug-ui              open the realtime debug window
   --dir <folder>          where dcm.conf, the TLS key and the action log live
                           (default: ~/.config/jav-dcm, Windows: %APPDATA%\jav-dcm)
-  --proxy <host[:port]>   dial the proxy (otherwise only wait for the proxy to connect)
-  --listen <port>         listen port for the proxy (default 7730, 0 = off)
   --name <name>           device name
+  --proxy <url>           dial the proxy: https://proxy.example (port inside the URL), "" = only wait for the proxy
+  --listen <port>         listen port for the proxy (default 7730, 0 = off)
+                          (these three are saved in dcm.conf)
   --pairing               print the block for the proxy's device list and exit
   --render-png <file>     after 3 s, render the debug UI offscreen to a PNG and exit
 """
 
 fun main(args: Array<String>) {
     val opts = parseArgs(args)
-    if ("help" in opts) { println(USAGE.trimIndent()); return }
+    // The release is a CLI (owner): no debug window there.
+    val release = System.getProperty("jav.release") == "true"
+    if ("help" in opts) { println(USAGE.trimIndent().lines().filter { !release || ("debug" !in it && "render-png" !in it) }.joinToString("\n")); return }
+    if (release && ("debug-ui" in opts || "render-png" in opts)) { System.err.println("The release has no debug window: it runs in the terminal."); exitProcess(2) }
 
     val dir = File(opts["dir"] ?: defaultDir())
     val confFile = File(dir, "dcm.conf")
     val caps = desktopCapabilities()
     val host = runCatching { InetAddress.getLocalHost().hostName }.getOrDefault("pc")
     var (config, created) = DcmConfigFile.load(confFile, host)
-    opts["name"]?.let { config = config.copy(name = it) }
-    opts["listen"]?.toIntOrNull()?.let { config = config.copy(listenPort = it) }
-    opts["proxy"]?.let { p ->
-        config = config.copy(proxyHost = p.substringBefore(':'), proxyPort = p.substringAfter(':', "").toIntOrNull() ?: config.proxyPort)
-    }
-    if (created) DcmConfigFile.save(confFile, config, caps)
+    val given = config
+    opts["name"]?.trim()?.takeIf { it.isNotEmpty() }?.let { config = config.copy(name = it) }
+    opts["listen"]?.let { l -> config = config.copy(listenPort = l.toIntOrNull()?.takeIf { it in 0..65535 } ?: run { System.err.println("--listen: a port, 0..65535"); exitProcess(2) }) }
+    opts["proxy"]?.let { p -> config = runCatching { config.withProxyUrl(p) }.getOrElse { System.err.println("--proxy: ${it.message}"); exitProcess(2) } }
+    if (created || config != given) DcmConfigFile.save(confFile, config, caps)   // options are kept for the next start
     sudoOwn(dir, confFile)
 
     if ("pairing" in opts) { print(config.proxyEntry()); return }

@@ -46,6 +46,26 @@ data class DcmConfig(
         return Levels.lower(cap, own)
     }
 
+    /** The proxy as one URL (owner: "make it url, so port is no longer separate"): https://host[:port], "" = only wait. */
+    fun proxyUrl(): String = if (proxyHost.isBlank()) "" else "https://$proxyHost" + if (proxyPort == 443) "" else ":$proxyPort"
+
+    /** [url]: https://host[:port] (443 without a port), wss://…, or a bare host[:port] (7720 without a port); "" = only wait. */
+    fun withProxyUrl(url: String): DcmConfig {
+        val t = url.trim()
+        if (t.isEmpty()) return copy(proxyHost = "")
+        if ("://" in t) {
+            val u = t.trimEnd('/')
+            val uri = runCatching { java.net.URI(u) }.getOrNull()?.takeIf { !it.host.isNullOrBlank() } ?: throw IllegalArgumentException("not a URL: $url")
+            val port = uri.port.takeIf { it > 0 } ?: when (uri.scheme.lowercase()) { "http", "ws" -> 80; else -> 443 }
+            return copy(proxyHost = uri.host, proxyPort = port)
+        }
+        val u = t.trimEnd('/')
+        val port = u.substringAfterLast(':', "").toIntOrNull()
+        val host = if (port != null) u.substringBeforeLast(':') else u
+        require(Regex("[A-Za-z0-9.-]+|\\[[0-9A-Fa-f:.]+]").matches(host) && (port == null || port in 1..65535)) { "not a URL: $url" }
+        return copy(proxyHost = host.removePrefix("[").removeSuffix("]"), proxyPort = port ?: 7720)
+    }
+
     /** The block to paste into the proxy's device list. */
     fun proxyEntry(hostHint: String? = null) = buildString {
         append("[$uuid]\nname=$name\n")
@@ -111,7 +131,7 @@ object DcmConfigFile {
             uuid = d["uuid"]?.takeIf(Auth::isUuid) ?: Auth.newUuid().also { created = true },
             key = d["key"]?.takeIf { it.length >= 16 } ?: Auth.newKey().also { created = true },
             name = d["name"]?.ifBlank { null } ?: defaultName,
-            proxyHost = d["proxy_host"].orEmpty(),
+            proxyHost = d["proxy_host"].orEmpty(),   // the old two keys; `proxy` (a URL) wins below
             // 7721 was the proxy's old device port: the same proxy answers on 7720 (WebSocket /device).
             proxyPort = (d["proxy_port"]?.toIntOrNull() ?: 7720).let { if (it == LEGACY_DEVICE_PORT) 7720 else it },
             listenHost = d["listen_host"]?.ifBlank { null } ?: "0.0.0.0",
@@ -119,7 +139,8 @@ object DcmConfigFile {
             capabilities = ini["capabilities"].orEmpty().mapValues { (_, v) -> v.lowercase() in setOf("true", "yes", "on", "1") },
             levels = ini["levels"].orEmpty().mapValues { (_, v) -> Levels.norm(v) },
         )
-        return cfg to created
+        val withUrl = d["proxy"]?.let { u -> runCatching { cfg.withProxyUrl(u) }.getOrNull() } ?: cfg
+        return withUrl to created
     }
 
     fun save(file: File, c: DcmConfig, all: List<Capability>) {
@@ -134,9 +155,8 @@ object DcmConfigFile {
             appendLine("uuid=${c.uuid}")
             appendLine("key=${c.key}")
             appendLine("name=${c.name}")
-            appendLine("# Dial the proxy yourself (optional; leave empty to wait for the proxy):")
-            appendLine("proxy_host=${c.proxyHost}")
-            appendLine("proxy_port=${c.proxyPort}")
+            appendLine("# Dial the proxy yourself: its URL, e.g. https://proxy.example (port inside the URL; empty = wait for the proxy):")
+            appendLine("proxy=${c.proxyUrl()}")
             appendLine("# Where the proxy can reach this device (0 = don't listen):")
             appendLine("listen_host=${c.listenHost}")
             appendLine("listen_port=${c.listenPort}")

@@ -13,9 +13,12 @@ core/        KMP. Capability model, DcmConfig + dcm.conf (INI), DcmEngine (liste
              action log), FilesystemCapability (shared). Same jvmShared pattern.
 debug-ui/    Compose: DcmDebugScreen + DebugTabs (public: Jav-CAP uses it)
 app-desktop/ JVM host for Linux + Windows: DesktopCapabilities.kt, Main.kt (headless / --debug-ui / --render-png)
-app-android/ FGS DcmService + DcmHolder (prefs config), AndroidCapabilities.kt, ShizukuShell, Grants/SpecialAccess
-  src/debug    DebugActivity (Compose), NotificationLook (detailed, opens the UI)
-  src/release  LauncherActivity (Views: pairing, Shizuku and capability switches), NotificationLook (minimal)
+             Release (owner: a CLI on the desktop) = `cliZip`: bin/jav-dcm + jav-dcm.bat + lib/*.jar, run with
+             -Djav.release=true (no --debug-ui / --render-png). Settings: --name, --proxy <url>, --listen, saved in dcm.conf.
+app-android/ FGS DcmService + DcmHolder (prefs config), AndroidCapabilities.kt, ShizukuShell, Grants/SpecialAccess,
+             MainActivity (Compose, the debug UI: owner, the release has the debug version's UI too), NotificationLook.
+             Release signing: local.properties `dcm.signing=<keystore.properties>` (key in the owner's Signing Keys
+             folder, com.codrutsoft.jav.dcm), else the debug key.
 ```
 Jav-CAP consumes this repo through `includeBuild("../Jav-DCM")`: the coordinates are `jav.dcm:<module>`
 (`subprojects { group = "jav.dcm" }` in the root build file). Changing `link` changes both.
@@ -24,14 +27,15 @@ Jav-CAP consumes this repo through `includeBuild("../Jav-DCM")`: the coordinates
 ```bash
 ./gradlew :link:jvmTest                     # handshake, wrong key, unknown device, MITM relay, both dial directions
 ./gradlew :app-desktop:runDebug
-java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop.MainKt --dir /tmp/d2 --listen 0 --proxy 127.0.0.1:7720
+java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop.MainKt --dir /tmp/d2 --listen 0 --proxy https://127.0.0.1:7720
 ./gradlew :app-android:installDebug
 ```
 `--render-png out.png` renders the debug UI offscreen.
 
 ## Decisions
 - **The device config is optional.** uuid and key are generated on first start. The proxy's `cap.conf`
-  is the only place a device has to be registered. `proxy_host` is only for devices that dial out
+  is the only place a device has to be registered. The proxy URL (`proxy=https://host[:port]`, owner: one URL, no
+  separate port; `DcmConfig.withProxyUrl` / `proxyUrl`, old proxy_host + proxy_port still load) is only for devices that dial out
   (behind NAT, roaming phones).
 - **Levels** (owner): Disable / Ask / Enable per capability and per action (`DcmConfig.levels`, dcm.conf `[levels]`,
   Android prefs `lvl.*`; the old `[capabilities]` true/false still read). An action is never above its capability.
@@ -74,7 +78,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   up in the contacts (mobile preferred); several matches → an error listing them. A name used to be dialled as
   if it were a number ("Alex"), and reported ok.
 - Closing apps: `launch.close {name}` on Android (Shizuku `am force-stop`), `window.close {match}` on the PC.
-- App ID `com.codrutsoft.jav.dcm`, same for debug and release.
+- App ID `com.codrutsoft.jav.dcm`, same for debug and release (labels "Jav DCM (debug)" / "Jav DCM"; other signatures,
+  so a release can't update a debug install).
 - Ports: device listens on **7730**; dials the CAP's HTTPS port **7720** (WebSocket `/device`, `WebSocketDial`),
   or its old raw-TLS device port 7721 when `proxy_port=7721`. Link runs over a `FrameChannel` (socket or WebSocket).
 

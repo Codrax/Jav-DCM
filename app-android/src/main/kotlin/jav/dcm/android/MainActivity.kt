@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
 import jav.dcm.debugui.DcmDebugScreen
 import kotlinx.coroutines.delay
 
-class DebugActivity : ComponentActivity() {
+class MainActivity : ComponentActivity() {
     private var tick by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,7 +48,7 @@ class DebugActivity : ComponentActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("phone  " + DcmHolder.localAddresses().joinToString().ifEmpty { "no network" } + "  ·  port ${engine.config.value.listenPort}",
                             fontSize = 12.sp, color = Color.Gray, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { if (DcmService.running) DcmService.stop(this@DebugActivity) else DcmService.start(this@DebugActivity) }) {
+                        TextButton(onClick = { if (DcmService.running) DcmService.stop(this@MainActivity) else DcmService.start(this@MainActivity) }) {
                             Text(if (DcmService.running) "Stop service" else "Start service")
                         }
                     }
