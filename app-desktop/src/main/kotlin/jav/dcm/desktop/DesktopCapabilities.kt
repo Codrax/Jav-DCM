@@ -123,20 +123,52 @@ fun desktopCapabilities(): List<Capability> = listOf(
             },
         )
     },
-    object : Capability("clipboard", "Clipboard", "Read and set the clipboard") {
+    object : Capability("clipboard", "Clipboard", "Read and set the clipboard (text or an image)") {
         override val actions = mapOf(
+            // {text} or {image: base64 PNG, mime} when the clipboard holds a picture (owner: share text or images).
             "get" to act { _ ->
-                val text = if (isWayland && has("wl-paste")) exec(listOf("wl-paste", "--no-newline"), 5_000).stdout
-                           else withContext(Dispatchers.IO) { Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as String }
-                result("text" to text)
+                if (isWayland && has("wl-paste")) {
+                    val types = exec(listOf("wl-paste", "--list-types"), 5_000).stdout.lines().map { it.trim() }
+                    val img = listOf("image/png", "image/jpeg", "image/webp", "image/gif").firstOrNull { it in types }
+                    if (img != null) {
+                        val bytes = withContext(Dispatchers.IO) {
+                            ProcessBuilder("wl-paste", "--type", img).start().let { p -> p.inputStream.use { it.readBytes() }.also { p.waitFor() } }
+                        }
+                        return@act result("image" to bytes.b64(), "mime" to img, "size" to bytes.size)
+                    }
+                    return@act result("text" to exec(listOf("wl-paste", "--no-newline"), 5_000).stdout)
+                }
+                withContext(Dispatchers.IO) {
+                    val cb = Toolkit.getDefaultToolkit().systemClipboard
+                    if (cb.isDataFlavorAvailable(DataFlavor.imageFlavor)) {
+                        val im = cb.getData(DataFlavor.imageFlavor) as java.awt.Image
+                        val bi = BufferedImage(im.getWidth(null), im.getHeight(null), BufferedImage.TYPE_INT_ARGB).also { it.createGraphics().apply { drawImage(im, 0, 0, null); dispose() } }
+                        val out = java.io.ByteArrayOutputStream().also { ImageIO.write(bi, "png", it) }.toByteArray()
+                        result("image" to out.b64(), "mime" to "image/png", "size" to out.size)
+                    } else result("text" to cb.getData(DataFlavor.stringFlavor) as String)
+                }
             },
+            // {text} or {image: base64, mime?}.
             "set" to act { a ->
-                val text = a.str("text")
+                val image = a.strOrNull("image")?.unb64()
+                val mime = a.strOrNull("mime") ?: "image/png"
+                val bytes = image ?: a.str("text").toByteArray()
                 if (isWayland && has("wl-copy")) {
                     // wl-copy stays alive to serve the selection: start it detached.
-                    withContext(Dispatchers.IO) { ProcessBuilder("wl-copy").start().apply { outputStream.use { it.write(text.toByteArray()) } } }
-                } else withContext(Dispatchers.IO) { Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null) }
-                result("set" to true)
+                    val cmd = if (image != null) listOf("wl-copy", "--type", mime) else listOf("wl-copy")
+                    withContext(Dispatchers.IO) { ProcessBuilder(cmd).start().apply { outputStream.use { it.write(bytes) } } }
+                } else withContext(Dispatchers.IO) {
+                    val cb = Toolkit.getDefaultToolkit().systemClipboard
+                    if (image != null) {
+                        val bi = ImageIO.read(java.io.ByteArrayInputStream(image)) ?: throw ActionException("not an image")
+                        cb.setContents(object : java.awt.datatransfer.Transferable {
+                            override fun getTransferDataFlavors() = arrayOf(DataFlavor.imageFlavor)
+                            override fun isDataFlavorSupported(f: DataFlavor) = f == DataFlavor.imageFlavor
+                            override fun getTransferData(f: DataFlavor): Any = bi
+                        }, null)
+                    } else cb.setContents(StringSelection(String(bytes)), null)
+                }
+                result("set" to (if (image != null) "image" else "text"))
             },
         )
     },

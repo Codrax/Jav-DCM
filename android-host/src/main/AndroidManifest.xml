@@ -44,5 +44,15 @@
             android:enabled="true"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Images put on the clipboard (clipboard.set with an image): shared from cache/clipboard. Its own class, so
+             it doesn't clash with an app's own FileProvider in the merged manifest. -->
+        <provider
+            android:name="jav.dcm.android.ClipFiles"
+            android:authorities="${applicationId}.dcmclip"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/dcm_clipboard" />
+        </provider>
     </application>
 </manifest>

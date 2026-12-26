@@ -149,13 +149,21 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 },
             )
         },
-        object : AndroidCapability(ctx, "clipboard", "Clipboard", "Set the clipboard (reading needs Shizuku)") {
+        object : AndroidCapability(ctx, "clipboard", "Clipboard", "Set the clipboard, text or an image (reading needs Shizuku, text only)") {
             override val actions = mapOf(
+                // {text} or {image: base64, mime?}: an image is shared as a file of this app (ClipFiles, a FileProvider).
                 "set" to act { a ->
-                    withContext(Dispatchers.Main) {
-                        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Jav", a.str("text")))
-                    }
-                    result("set" to true)
+                    val image = a.strOrNull("image")
+                    val clip = if (image != null) {
+                        val mime = a.strOrNull("mime") ?: "image/png"
+                        val dir = java.io.File(ctx.cacheDir, "clipboard").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                        val f = java.io.File(dir, "clip-${System.currentTimeMillis()}." + (mime.substringAfter('/').takeIf { it.length in 3..4 } ?: "png"))
+                        withContext(Dispatchers.IO) { f.writeBytes(java.util.Base64.getDecoder().decode(image)) }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".dcmclip", f)
+                        ClipData.newUri(ctx.contentResolver, "Jav", uri)
+                    } else ClipData.newPlainText("Jav", a.str("text"))
+                    withContext(Dispatchers.Main) { ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
+                    result("set" to (if (image != null) "image" else "text"))
                 },
                 "get" to act { _ ->
                     // Android only lets the foreground app or the keyboard read it.
