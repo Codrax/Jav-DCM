@@ -230,7 +230,7 @@ fun androidCapabilities(ctx: Context): List<Capability> {
         },
         object : AndroidCapability(ctx, "screenshot", "Screenshot", "Capture the screen", needsShizuku = true) {
             override val actions = mapOf("take" to act { a ->
-                val png = shizuku("screencap -p", 15_000).stdout
+                val png = jav.dcm.OwnWindows.without { shizuku("screencap -p", 15_000).stdout }
                 val bmp = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size) ?: throw ActionException("screencap gave no image")
                 val maxW = a.intOr("maxWidth", 1080)
                 val out = if (bmp.width > maxW) android.graphics.Bitmap.createScaledBitmap(bmp, maxW, bmp.height * maxW / bmp.width, true) else bmp
@@ -240,7 +240,7 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 // Saved by the shell (Shizuku) into the phone's Screenshots folder; the media scan makes it show in the gallery.
                 val name = "Screenshot_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".png"
                 val path = "/sdcard/Pictures/Screenshots/$name"
-                shizuku("mkdir -p /sdcard/Pictures/Screenshots && screencap -p ${shellQuote(path)}", 15_000)
+                jav.dcm.OwnWindows.without { shizuku("mkdir -p /sdcard/Pictures/Screenshots && screencap -p ${shellQuote(path)}", 15_000) }
                 runCatching { shizuku("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${shellQuote("file://$path")}") }
                 result("path" to path)
             })

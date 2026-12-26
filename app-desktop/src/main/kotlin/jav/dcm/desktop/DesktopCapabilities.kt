@@ -228,12 +228,12 @@ fun desktopCapabilities(): List<Capability> = listOf(
             }
         override val actions = mapOf(
             "take" to act { a ->
-                val png = encodePng(capture(), a.intOr("maxWidth", 1920))
+                val png = encodePng(jav.dcm.OwnWindows.without { capture() }, a.intOr("maxWidth", 1920))
                 result("format" to "png", "width" to png.second, "height" to png.third, "base64" to png.first.b64())
             },
             // Saves to ~/Pictures/Screenshots and returns the path (what the brain uses: no image bytes for the model).
             "save" to act { _ ->
-                val img = capture()
+                val img = jav.dcm.OwnWindows.without { capture() }
                 val dir = File(System.getProperty("user.home"), "Pictures/Screenshots").apply { mkdirs() }
                 val f = File(dir, "Screenshot_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".png")
                 withContext(Dispatchers.IO) { ImageIO.write(img, "png", f) }
