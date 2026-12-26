@@ -15,7 +15,7 @@ dependencies {
     implementation(libs.coroutines.swing)
 }
 
-val dcmVersion = "0.1.2"
+val dcmVersion = "0.1.3"
 
 compose.desktop {
     application {
