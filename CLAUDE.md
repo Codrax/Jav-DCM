@@ -13,8 +13,10 @@ core/        KMP. Capability model, DcmConfig + dcm.conf (INI), DcmEngine (liste
              action log), FilesystemCapability (shared). Same jvmShared pattern.
 debug-ui/    Compose: DcmDebugScreen + DebugTabs (public: Jav-CAP uses it)
 app-desktop/ JVM host for Linux + Windows: DesktopCapabilities.kt, Main.kt (headless / --debug-ui / --render-png)
-             Release (owner: a CLI on the desktop) = `cliZip`: bin/jav-dcm + jav-dcm.bat + lib/*.jar, run with
-             -Djav.release=true (no --debug-ui / --render-png). Settings: --name, --proxy <url>, --listen, saved in dcm.conf.
+             Release (owner: a CLI, natively) = createDistributable tarred as jav-dcm-<v>-linux-x64.tar.gz (own runtime,
+             -Djav.release=true: no --debug-ui / --render-png; `dcmVersion` in app-desktop/build.gradle.kts), `gh release
+             create v<v>`; --update / --version (jav.link.SelfUpdate, like the proxy). cliZip = the same as plain jars.
+             Settings: --name, --proxy <url>, --listen, saved in dcm.conf.
 app-android/ FGS DcmService + DcmHolder (dcm.conf in the app's private files, owner), AndroidCapabilities.kt, ShizukuShell, Grants/SpecialAccess,
              MainActivity (Compose, the debug UI: owner, the release has the debug version's UI too), NotificationLook.
              Release signing: local.properties `dcm.signing=<keystore.properties>` (key in the owner's Signing Keys

@@ -15,15 +15,20 @@ dependencies {
     implementation(libs.coroutines.swing)
 }
 
+val dcmVersion = "0.1.2"
+
 compose.desktop {
     application {
         mainClass = "jav.dcm.desktop.MainKt"
+        // The release (owner: a CLI, run natively): createDistributable = bin/jav-dcm + its own Java runtime, no window,
+        // runs without a display. Tarred as jav-dcm-<v>-linux-x64.tar.gz. Windows has to be built on Windows (jpackage).
+        jvmArgs += listOf("-Djav.release=true", "-Djava.awt.headless=true", "-Djav.version=$dcmVersion")
         nativeDistributions {
-            // Linux and Windows executables: `createDistributable` gives a folder with bin/jav-dcm(.exe) + bundled JRE.
             targetFormats(TargetFormat.Deb, TargetFormat.Msi, TargetFormat.Exe)
             packageName = "jav-dcm"
-            packageVersion = "0.1.0"
-            modules("java.management", "jdk.management", "java.desktop")
+            packageVersion = dcmVersion
+            modules("java.management", "jdk.management", "java.desktop", "java.naming", "java.net.http", "java.sql",
+                "jdk.crypto.ec", "jdk.unsupported", "jdk.zipfs", "java.instrument", "jdk.security.auth")
         }
     }
 }
@@ -39,9 +44,8 @@ tasks.register<JavaExec>("runDebug") {
     workingDir = rootProject.projectDir
 }
 
-// The release (owner: on the desktop it's a CLI): jav-dcm-<version>.zip = bin/jav-dcm (sh) + bin/jav-dcm.bat + lib/*.jar.
-// Plain JVM, so the same zip runs on Linux and Windows with Java 21+ installed (Windows untested).
-val dcmVersion = "0.1.1"
+// cliZip: the same CLI as plain jars (bin/jav-dcm sh + jav-dcm.bat + lib/*.jar), for a machine with Java 21+.
+// The release is createDistributable (above).
 tasks.register<Zip>("cliZip") {
     group = "distribution"
     dependsOn("jar")

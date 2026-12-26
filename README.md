@@ -23,8 +23,10 @@ optional **Shizuku** for shell-level actions), servers.
 ./gradlew :app-desktop:cliZip              # the desktop release: app-desktop/build/dist/jav-dcm-<version>.zip
 ./gradlew :app-android:installDebug        # Android; assembleRelease for the signed release
 ```
-The desktop release (`cliZip`) is `bin/jav-dcm` (Linux), `bin/jav-dcm.bat` (Windows) and `lib/*.jar`: it needs Java 21+
-(`JAVA_HOME` or `java` on the PATH) and has no window. Windows is untested.
+The desktop release is `jav-dcm-<v>-linux-x64.tar.gz` (`./gradlew :app-desktop:createDistributable`, tar the `jav-dcm`
+folder): `bin/jav-dcm` with its own Java runtime, no window. `--update` installs the latest release over that folder,
+`--version` prints it. `cliZip` makes the same program as plain jars (`bin/jav-dcm`, `bin/jav-dcm.bat`) for a machine
+with Java 21+; Windows has to be built on Windows (jpackage can't cross-build) and is untested.
 ```bash
 jav-dcm --name "Office PC" --proxy https://proxy.example --listen 7730   # saved in dcm.conf, used on every start
 ```

@@ -29,6 +29,8 @@ Jav DCM (device control module): lets the Jav proxy (CAP) act on this PC, as thi
   --listen <port>         listen port for the proxy (default 7730, 0 = off)
                           (these three are saved in dcm.conf)
   --pairing               print the block for the proxy's device list and exit
+  --version               print the version
+  --update                install the latest release from GitHub over this app folder, then restart it
   --render-png <file>     after 3 s, render the debug UI offscreen to a PNG and exit
 """
 
@@ -37,6 +39,13 @@ fun main(args: Array<String>) {
     // The release is a CLI (owner): no debug window there.
     val release = System.getProperty("jav.release") == "true"
     if ("help" in opts) { println(USAGE.trimIndent().lines().filter { !release || ("debug" !in it && "render-png" !in it) }.joinToString("\n")); return }
+    val version = System.getProperty("jav.version") ?: "dev"
+    if ("version" in opts) { println(version); return }
+    // Like the proxy and the knowledge server (owner): the latest GitHub release replaces the app folder.
+    if ("update" in opts) {
+        try { jav.link.SelfUpdate.run("Codrax/Jav-DCM", version) } catch (e: Exception) { println("Update failed: ${e.message}"); exitProcess(1) }
+        return
+    }
     if (release && ("debug-ui" in opts || "render-png" in opts)) { System.err.println("The release has no debug window: it runs in the terminal."); exitProcess(2) }
 
     // Like the proxy and the knowledge server (owner): its files sit in the folder it runs from, no ~/.config folder.
@@ -109,7 +118,7 @@ private fun sudoOwn(vararg files: File) {
 }
 
 private fun parseArgs(args: Array<String>): Map<String, String> {
-    val flags = setOf("debug-ui", "help", "pairing", "verbose")
+    val flags = setOf("debug-ui", "help", "pairing", "verbose", "version", "update")
     val out = mutableMapOf<String, String>()
     var i = 0
     while (i < args.size) {
