@@ -130,3 +130,9 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   "10m, 1h, 1d"): `reminders` replaces all ("none" = none), `add_reminders`, `remove_reminders` (or "all"). New events: the
   calendar named, else the one picked in Javy (prefs "dcm_calendar"), else the primary one. Delete = the whole event
   (every occurrence of a repeating one), Ask by default.
+- **Downloads** (owner: "download the latest CachyOS ISO", in the background with a progress bar and a notification):
+  capability `download` (DownloadsCapability, shared): `start {url, to?}` answers once the file starts coming and keeps
+  going; `status {id?}`, `cancel {id?}`. ~/Downloads by default, inside home, never over a file, web pages refused.
+  Progress notification, category "Background task" (owner): Android channel `dcm_background`; Linux freedesktop
+  notifications via notify-send (KDE, GNOME, …; replaced in place, KDE draws the `value` hint as a bar, the text has the
+  percentage for GNOME). Windows: no notification yet. The brain watches it (Jav-Brain: background jobs).

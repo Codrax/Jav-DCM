@@ -4,6 +4,9 @@ import jav.dcm.ActionException
 import jav.dcm.act
 import jav.dcm.Capability
 import jav.dcm.FilesystemCapability
+import jav.dcm.DownloadInfo
+import jav.dcm.DownloadListener
+import jav.dcm.DownloadsCapability
 import jav.dcm.b64
 import jav.dcm.boolOr
 import jav.dcm.intOr
@@ -95,6 +98,43 @@ private suspend fun endByName(name: String): kotlinx.serialization.json.JsonObje
 }
 
 /** Capabilities of a Linux or Windows PC. They act as the logged-in user. */
+private val desktopFiles = FilesystemCapability(File(System.getProperty("user.home")))
+
+/**
+ * Download progress as a desktop notification (owner: category "Background task", any desktop): the freedesktop
+ * notification service through notify-send (KDE, GNOME, XFCE, Cinnamon…), replaced in place (-p / -r). KDE draws the
+ * `value` hint as a progress bar; GNOME ignores it, so the text has the percentage too. Windows: none yet.
+ */
+private object DesktopDownloadNotes : DownloadListener {
+    private val ids = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val lastAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    override fun changed(d: DownloadInfo) {
+        if (isWindows || !has("notify-send")) return
+        val now = System.currentTimeMillis()
+        if (d.state == "downloading" && now - (lastAt[d.id] ?: 0) < 2_000) return
+        lastAt[d.id] = now
+        val (title, body) = when (d.state) {
+            "downloading" -> "Background task" to ("Downloading ${d.name}: " + (if (d.size > 0) "${d.percent} % (${DownloadsCapability.readable(d.done)} of ${DownloadsCapability.readable(d.size)})"
+                else DownloadsCapability.readable(d.done)) + (if (d.bytesPerSec > 0) ", ${DownloadsCapability.readable(d.bytesPerSec)}/s" else ""))
+            "done" -> "Download finished" to "${d.name} is in ${File(d.path).parent}"
+            "failed" -> "Download failed" to "${d.name}: ${d.error}"
+            else -> "Download cancelled" to d.name
+        }
+        val cmd = mutableListOf("notify-send", "-p", "-a", "Javy", "-i", if (d.state == "failed") "dialog-error" else "folder-download",
+            "-c", if (d.state == "downloading") "transfer" else "transfer.complete")
+        ids[d.id]?.let { cmd += listOf("-r", it) }
+        if (d.state == "downloading") { cmd += listOf("-h", "int:value:${d.percent.coerceAtLeast(0)}", "-u", "low") }
+        cmd += listOf(title, body)
+        runCatching {
+            val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            out.lines().lastOrNull()?.trim()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }?.let { ids[d.id] = it }
+        }
+        if (d.state != "downloading") { ids.remove(d.id); lastAt.remove(d.id) }
+    }
+}
+
 fun desktopCapabilities(): List<Capability> = listOf(
     object : Capability("info", "Device info", "OS, host, user, CPU, memory, battery") {
         override val actions = mapOf("get" to act { _ ->
@@ -278,7 +318,8 @@ fun desktopCapabilities(): List<Capability> = listOf(
                 "timedOut" to r.timedOut.takeIf { it })
         })
     },
-    FilesystemCapability(File(System.getProperty("user.home"))),
+    desktopFiles,
+    DownloadsCapability(desktopFiles::resolveInHome, listener = DesktopDownloadNotes),
     usageCapability(),
     object : Capability("screenshot", "Screenshot", "Capture the screen") {
         override fun unavailableReason() = when {

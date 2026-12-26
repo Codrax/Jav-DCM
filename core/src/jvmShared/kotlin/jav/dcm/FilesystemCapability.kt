@@ -35,6 +35,9 @@ open class FilesystemCapability(
         return File(home, (listOf(match) + parts.drop(1)).joinToString(File.separator))
     }
 
+    /** A path the brain gave ("~/Downloads", "Downloads/x.iso"), inside home only (downloads use it too). */
+    fun resolveInHome(p: String): File = inHome(path(p))
+
     /** For the actions the brain may call: only inside the home folder. */
     private fun inHome(f0: File): File {
         val f = f0.canonicalFile

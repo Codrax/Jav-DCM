@@ -82,6 +82,33 @@ private suspend fun Context.openActivity(intent: Intent, amArgs: String, label: 
 
 private const val CHANNEL_REQUESTS = "dcm_requests"
 private const val CHANNEL_NOTIFY = "dcm_notify"
+private const val CHANNEL_BACKGROUND = "dcm_background"
+
+/** Download progress (owner: the notification category "Background task"). */
+private class PhoneDownloadNotes(private val ctx: Context) : jav.dcm.DownloadListener {
+    private val lastAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    override fun changed(d: jav.dcm.DownloadInfo) {
+        val now = System.currentTimeMillis()
+        if (d.state == "downloading" && now - (lastAt[d.id] ?: 0) < 1_000) return
+        lastAt[d.id] = now
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_BACKGROUND, "Background task", NotificationManager.IMPORTANCE_LOW))
+        val r = jav.dcm.DownloadsCapability::readable
+        val open = PendingIntent.getActivity(ctx, 7, Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = NotificationCompat.Builder(ctx, CHANNEL_BACKGROUND).setContentIntent(open).setOnlyAlertOnce(true)
+        when (d.state) {
+            "downloading" -> b.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("Downloading ${d.name}")
+                .setContentText((if (d.size > 0) "${d.percent} % · ${r(d.done)} of ${r(d.size)}" else r(d.done)) + (if (d.bytesPerSec > 0) " · ${r(d.bytesPerSec)}/s" else ""))
+                .setProgress(100, d.percent.coerceAtLeast(0), d.size <= 0).setOngoing(true)
+            "done" -> b.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("Download finished").setContentText("${d.name} is in ${java.io.File(d.path).parentFile?.name}").setAutoCancel(true)
+            "failed" -> b.setSmallIcon(android.R.drawable.stat_notify_error).setContentTitle("Download failed").setContentText("${d.name}: ${d.error}").setAutoCancel(true)
+            else -> b.setSmallIcon(android.R.drawable.stat_sys_download_done).setContentTitle("Download cancelled").setContentText(d.name).setAutoCancel(true)
+        }
+        runCatching { nm.notify("download-${d.id}".hashCode(), b.build()) }
+        if (d.state != "downloading") lastAt.remove(d.id)
+    }
+}
 
 fun androidCapabilities(ctx: Context): List<Capability> {
     val audio = ctx.getSystemService(AudioManager::class.java)
@@ -243,6 +270,9 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     "timedOut" to r.timedOut.takeIf { it }, "as" to if (viaShizuku) (if (ShizukuShell.isRoot()) "root" else "shell") else "app")
             })
         },
+        jav.dcm.DownloadsCapability(FilesystemCapability(Environment.getExternalStorageDirectory())::resolveInHome, {
+            if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) "needs \"All files access\" (switch Files on first)" else null
+        }, PhoneDownloadNotes(ctx)),
         object : FilesystemCapability(Environment.getExternalStorageDirectory(), {
             if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) "needs \"All files access\" (open the app, or turn on Shizuku and re-enable)" else null
         }) {
