@@ -302,6 +302,11 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 "uninstall" to act { a -> result("output" to shizuku("pm uninstall ${shellQuote(a.str("package"))}").text.trim()) },
             )
         },
+        // The phone's calendar (owner: as complete as the tasks): calendar.calendars / view / create / edit / delete.
+        object : AndroidCapability(ctx, "calendar", "Calendar", "View, add, change and delete your calendar events", enabledByDefault = false,
+            permissions = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) {
+            override val actions = PhoneCalendar.actions(ctx)
+        },
         // Tasks.org (owner: its own permission, like Shizuku's): android.createtask / viewtasks / edittask.
         object : AndroidCapability(ctx, "android", "Tasks (Tasks.org)", "Create, view and edit your Tasks.org tasks", enabledByDefault = false,
             permissions = listOf(TasksOrg.READ, TasksOrg.WRITE)) {

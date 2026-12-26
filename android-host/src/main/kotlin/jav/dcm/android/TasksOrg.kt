@@ -54,9 +54,17 @@ object TasksOrg {
         a.strOrNull("title")?.trim()?.takeIf { it.isNotEmpty() }?.let { put("title", it) }
         // Empty = not given (the brain's grammar always sends every key); "none" clears.
         a.strOrNull("notes")?.trim()?.takeIf { it.isNotEmpty() }?.let { put("notes", if (it == "none") "" else it) }
+        // Words people say for them (owner: "normal" became low, "maximum" had to be guessed).
         a.strOrNull("priority")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let {
-            if (it !in PRIORITIES) throw ActionException("priority is one of high, medium, low, none")
-            put("priority", it)
+            val p = when (it) {
+                "max", "maximum", "highest", "top", "urgent", "important", "critical" -> "high"
+                "normal", "default", "medium", "mid", "middle", "regular", "average" -> "medium"
+                "min", "minimum", "lowest", "minor" -> "low"
+                "no", "zero", "nothing" -> "none"
+                else -> it
+            }
+            if (p !in PRIORITIES) throw ActionException("priority is one of high, medium, low, none")
+            put("priority", p)
         }
         a.strOrNull("due")?.trim()?.let {
             if (it.isEmpty()) Unit
@@ -231,6 +239,13 @@ object TasksOrg {
             }
             result("created" to v.getAsString("title"), "id" to id, "list" to (list?.title ?: "Tasks.org's default list"),
                 "reminder" to remind?.takeIf { it > 0 }?.let { fmt(it, false) })
+        },
+        // task (its title or a part of it), list? (owner: "it cannot delete"; "if I call it by name, delete it": no popup).
+        "deletetask" to act { a ->
+            val row = withContext(Dispatchers.IO) { resolve(ctx, a.str("task"), list = a.strOrNull("list")) }
+            val n = withContext(Dispatchers.IO) { ctx.contentResolver.delete(Uri.withAppendedPath(TASKS, row.id.toString()), null, null) }
+            if (n == 0) throw ActionException("Tasks.org didn't delete \"${row.title}\" (a read-only list?)")
+            result("deleted" to row.title)
         },
         // The lists (owner: "can it check which lists are available?"), with their open tasks and where new ones go.
         "viewlists" to act { _ ->
