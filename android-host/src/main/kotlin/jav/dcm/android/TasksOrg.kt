@@ -71,25 +71,36 @@ object TasksOrg {
 
     private data class Row(val id: Long, val title: String, val notes: String?, val due: String?, val priority: String, val done: Boolean)
 
-    private fun query(ctx: Context, search: String?, completed: Boolean?, limit: Int): Pair<List<Row>, Int> {
-        val uri = TASKS.buildUpon().apply {
-            if (!search.isNullOrBlank()) appendQueryParameter("search", "(?i)" + escape(search.trim()))
-            completed?.let { appendQueryParameter("completed", it.toString()) }
-            appendQueryParameter("sort", "due")
-            appendQueryParameter("limit", limit.coerceIn(1, 100).toString())
-        }.build()
+    /**
+     * Every task (up to 1000), read by column name. Tasks.org gives 0, not null, for "no due date" / "not completed"
+     * (owner: all 16 tasks read as done, due 1970). Searching is done here: its own search is a regular expression.
+     */
+    private fun all(ctx: Context): List<Row> {
+        val uri = TASKS.buildUpon().appendQueryParameter("sort", "due").appendQueryParameter("limit", "1000").build()
         val rows = mutableListOf<Row>()
-        var total = 0
-        ctx.contentResolver.query(uri, arrayOf("_id", "title", "notes", "due_date", "due_all_day", "priority", "completed_at"), null, null, null)?.use { c ->
-            total = c.extras?.getInt(android.content.ContentResolver.EXTRA_TOTAL_COUNT, c.count) ?: c.count
-            while (c.moveToNext()) rows += Row(c.getLong(0), c.getString(1) ?: "", c.getString(2)?.takeIf { it.isNotBlank() },
-                if (c.isNull(3)) null else fmt(c.getLong(3), c.getInt(4) != 0), c.getString(5) ?: "none", !c.isNull(6))
+        ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            fun col(n: String) = c.getColumnIndex(n)
+            val id = col("_id"); val title = col("title"); val notes = col("notes"); val due = col("due_date")
+            val allDay = col("due_all_day"); val prio = col("priority"); val done = col("completed_at")
+            fun long(i: Int) = if (i < 0 || c.isNull(i)) 0L else c.getLong(i)
+            while (c.moveToNext()) {
+                val d = long(due)
+                rows += Row(long(id), if (title >= 0) c.getString(title).orEmpty() else "",
+                    if (notes >= 0) c.getString(notes)?.takeIf { it.isNotBlank() } else null,
+                    if (d > 0) fmt(d, allDay >= 0 && long(allDay) != 0L) else null,
+                    if (prio >= 0) c.getString(prio) ?: "none" else "none", long(done) > 0)
+            }
         } ?: throw ActionException("Tasks.org didn't answer (is it installed and up to date?)")
-        return rows to total
+        return rows
     }
 
-    /** Tasks.org searches with a regular expression: the owner's words taken literally. */
-    private fun escape(s: String) = s.replace(Regex("""[\\.^$|?*+()\[\]{}]""")) { "\\" + it.value }
+    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.replace(Regex(" +"), " ").trim()
+
+    private fun matches(r: Row, q: String): Boolean {
+        val words = norm(q).split(' ').filter { it.isNotEmpty() }
+        val hay = norm(r.title + " " + (r.notes ?: ""))
+        return words.all { it in hay }
+    }
 
     private fun Row.map() = buildMap<String, Any?> {
         put("id", id); put("title", title)
@@ -99,18 +110,24 @@ object TasksOrg {
         put("done", done)
     }
 
-    /** A task by its id or by its title (a part of it); several matches → which one. */
-    private fun resolve(ctx: Context, which: String): Row {
-        which.trim().toLongOrNull()?.let { id -> query(ctx, null, null, 100).first.firstOrNull { it.id == id }?.let { return it } }
-        val (rows, _) = query(ctx, which, null, 20)
-        val exact = rows.filter { it.title.equals(which.trim(), ignoreCase = true) }
-        val pool = exact.ifEmpty { rows }
+    /** A task by its id or by its title (a part of it); several matches → which one ([nowDone]: prefer tasks in that state). */
+    private fun resolve(ctx: Context, which: String, nowDone: Boolean? = null): Row {
+        val rows = all(ctx)
+        which.trim().toLongOrNull()?.let { id -> rows.firstOrNull { it.id == id }?.let { return it } }
+        val exact = rows.filter { norm(it.title) == norm(which) }
+        var pool = exact.ifEmpty { rows.filter { matches(it, which) } }
+        if (pool.size > 1 && nowDone != null) pool = pool.filter { it.done == nowDone }.ifEmpty { pool }
+        if (pool.size > 1) pool.filter { !it.done }.takeIf { it.size == 1 }?.let { pool = it }
         return when {
             pool.isEmpty() -> throw ActionException("no task matches \"$which\"")
             pool.size == 1 -> pool[0]
-            pool.count { !it.done } == 1 -> pool.first { !it.done }
             else -> throw ActionException("several tasks match \"$which\": ${pool.take(6).joinToString { "\"${it.title}\"" }}. Which one?")
         }
+    }
+
+    private suspend fun change(ctx: Context, row: Row, v: ContentValues) = withContext(Dispatchers.IO) {
+        val n = ctx.contentResolver.update(Uri.withAppendedPath(TASKS, row.id.toString()), v, null, null)
+        if (n == 0) throw ActionException("Tasks.org didn't change \"${row.title}\" (a read-only list?)")
     }
 
     fun actions(ctx: Context) = mapOf(
@@ -123,18 +140,28 @@ object TasksOrg {
         },
         // search? (words in the title or notes), done? (false = open ones, the default; true = finished; "all"), limit?
         "viewtasks" to act { a ->
-            val done = when (a.strOrNull("done")?.lowercase()) { null, "", "false" -> false; "true" -> true; else -> null }
-            val (rows, total) = withContext(Dispatchers.IO) { query(ctx, a.strOrNull("search"), done, a.intOr("limit", 30)) }
-            result("tasks" to rows.map { it.map() }, "total" to total)
+            val done = when (a.strOrNull("done")?.trim()?.lowercase()) { null, "", "false" -> false; "true" -> true; else -> null }
+            val q = a.strOrNull("search")?.trim().orEmpty()
+            val rows = withContext(Dispatchers.IO) { all(ctx) }
+            val hits = rows.filter { (done == null || it.done == done) && (q.isEmpty() || matches(it, q)) }
+            result("tasks" to hits.take(a.intOr("limit", 30).coerceIn(1, 100)).map { it.map() }, "total" to hits.size,
+                "open" to rows.count { !it.done }, "finished" to rows.count { it.done })
         },
         // task (its title, a part of it, or its id), then what changes: title?, notes?, due? ("none" clears), priority?, done?
         "edittask" to act { a ->
             val v = ContentValues().apply { fill(a, creating = false) }
             if (v.size() == 0) throw ActionException("nothing to change: give title, notes, due, priority or done")
             val row = withContext(Dispatchers.IO) { resolve(ctx, a.str("task")) }
-            val n = withContext(Dispatchers.IO) { ctx.contentResolver.update(Uri.withAppendedPath(TASKS, row.id.toString()), v, null, null) }
-            if (n == 0) throw ActionException("Tasks.org didn't change \"${row.title}\" (a read-only list?)")
+            change(ctx, row, v)
             result("changed" to row.title, "id" to row.id, "fields" to v.keySet().sorted())
+        },
+        // task (its title or a part of it); done? true (default) = finished, false = open again (owner: by its name)
+        "completetask" to act { a ->
+            val done = a.strOrNull("done")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }?.let { it != "false" && it != "no" } ?: true
+            val row = withContext(Dispatchers.IO) { resolve(ctx, a.str("task"), nowDone = !done) }
+            if (row.done == done) return@act result("task" to row.title, "done" to done, "already" to true)
+            change(ctx, row, ContentValues().apply { if (done) put("completed_at", System.currentTimeMillis()) else putNull("completed_at") })
+            result("task" to row.title, "done" to done)
         },
     )
 }
