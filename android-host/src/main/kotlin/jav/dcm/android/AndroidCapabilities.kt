@@ -149,7 +149,7 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 },
             )
         },
-        object : AndroidCapability(ctx, "clipboard", "Clipboard", "Set the clipboard, text or an image (reading needs Shizuku, text only)") {
+        object : AndroidCapability(ctx, "clipboard", "Clipboard", "Read and set the clipboard (reads text; sets text or an image)") {
             override val actions = mapOf(
                 // {text} or {image: base64, mime?}: an image is shared as a file of this app (ClipFiles, a FileProvider).
                 "set" to act { a ->
@@ -166,10 +166,16 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     result("set" to (if (image != null) "image" else "text"))
                 },
                 "get" to act { _ ->
-                    // Android only lets the foreground app or the keyboard read it.
-                    if (!shizukuOn) throw ActionException("reading the clipboard in the background needs Shizuku")
-                    val r = shizuku("cmd clipboard get-primary-clip 2>/dev/null || service call clipboard 2")
-                    result("text" to r.text.trim())
+                    // Android only lets the focused app (or the keyboard) read it: ClipReader opens for a moment and reads it.
+                    // (Android 17 has no `cmd clipboard`: the old Shizuku shell read always came back empty.)
+                    val wait = kotlinx.coroutines.CompletableDeferred<ClipReader.Clip>()
+                    ClipReader.pending = wait
+                    val how = ctx.openActivity(ClipReader.intent(ctx), "-n ${ctx.packageName}/jav.dcm.android.ClipReader --activity-no-animation", "Read the clipboard")
+                    if (how["opened"] != true) { ClipReader.pending = null; throw ActionException("can't open a screen to read the clipboard from the background: turn on Shizuku or \"display over other apps\" (a notification to tap was posted)") }
+                    val clip = kotlinx.coroutines.withTimeoutOrNull(5_000) { wait.await() }
+                        ?: run { ClipReader.pending = null; throw ActionException("couldn't read the clipboard (is the phone's screen on?)") }
+                    if (clip.text.isEmpty() && clip.uri != null) throw ActionException("the clipboard holds ${clip.mime ?: "a file"}, and only text can be read from it")
+                    result("text" to clip.text)
                 },
             )
         },

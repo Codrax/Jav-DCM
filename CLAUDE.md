@@ -55,6 +55,10 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
     commands. If it ever breaks, move to a UserService + AIDL.
   - **Android 17 needs `ACCESS_LOCAL_NETWORK`** (runtime) for any LAN traffic. Without it, connections
     from the LAN time out silently while localhost works. The activities ask for it first.
+  - `clipboard.get` (owner: "android has an api to read it"): only the focused app may read the clipboard, so
+    `ClipReader` (an invisible, exported activity) opens through `openActivity`, reads it with ClipboardManager once
+    it has focus and closes. Android 17 has no `cmd clipboard`: the old Shizuku shell read always came back empty.
+    Text only; screen has to be on (5 s timeout).
   - Notification: the ongoing one names the last action in both builds (the device-control rule: the
     owner can always see it).
 - `media.info` (what's playing): Linux `playerctl -a metadata`; Windows WinRT GlobalSystemMediaTransportControls

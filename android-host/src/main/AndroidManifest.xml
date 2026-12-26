@@ -45,6 +45,16 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- clipboard.get: an invisible screen that reads the clipboard once it has focus (Android 10+ rule). Exported
+             (owner: "just make it public") so Shizuku's shell can open it; it only reads for a request Jav is waiting on. -->
+        <activity
+            android:name="jav.dcm.android.ClipReader"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Images put on the clipboard (clipboard.set with an image): shared from cache/clipboard. Its own class, so
              it doesn't clash with an app's own FileProvider in the merged manifest. -->
         <provider
