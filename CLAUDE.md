@@ -41,8 +41,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   (owner: "for that make it enable/disable") has no popup: switches only, the per-action defaults don't apply (an enabled
   capability's actions are all on, as before); an "ask" written into dcm.conf by hand is refused there, saying why.
   `filesystem.delete` takes `paths` (several, one popup: "Delete these 3 files and folders?").
-  The standalone app's `~/.config/jav-dcm/dcm.conf` is its own: Javy on the PC keeps a copy of the identity in
-  `~/.config/javy/dcm/` and never writes this one (owner).
+  `~/.config/jav-dcm/` belongs to the desktop CLI alone (owner: the desktop DCM is a CLI, UI only on Android): Javy on the
+  PC has its own device control in `~/.config/javy/dcm/` with its own identity and never reads or writes this folder.
 - Capabilities: an owner switch (config/app) AND available (tools present, permission, Shizuku). Only
   those are announced. poweroff/reboot/services/packages/android-* default to off.
 - **No root capability** (owner's call). Elevation comes from how the DCM runs: sudo/root/Windows admin
