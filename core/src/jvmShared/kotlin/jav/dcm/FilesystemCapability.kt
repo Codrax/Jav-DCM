@@ -162,8 +162,6 @@ open class FilesystemCapability(
                 c.setRequestProperty("User-Agent", "Jav/0.1 (local voice assistant)")
                 try {
                     if (c.responseCode !in 200..299) throw ActionException("${c.responseCode} from $url")
-                    val max = 100L shl 20
-                    if (c.contentLengthLong > max) throw ActionException("bigger than 100 MB")
                     val file = free(if (target.isDirectory || a.strOrNull("to").isNullOrBlank() || a.str("to").endsWith("/")) {
                         target.mkdirs()
                         File(target, fileName(url, c.contentType))
@@ -173,7 +171,7 @@ open class FilesystemCapability(
                     try {
                         c.inputStream.use { inp -> part.outputStream().use { out ->
                             val buf = ByteArray(64 shl 10); var total = 0L
-                            while (true) { val n = inp.read(buf); if (n < 0) break; total += n; if (total > max) throw ActionException("bigger than 100 MB"); out.write(buf, 0, n) }
+                            while (true) { val n = inp.read(buf); if (n < 0) break; total += n; out.write(buf, 0, n) }
                         } }
                         if (!part.renameTo(file)) throw ActionException("can't write $file")
                     } finally { part.delete() }
