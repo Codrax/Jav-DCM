@@ -58,7 +58,7 @@ Enable select in the app) that are usable right now. `ask` actions wait for the 
 | `notify` | `show {title?, text}` | notify-send / balloon | notification |
 | `browser` | `open {url}` | default browser | Shizuku `am start`, else directly with "display over other apps", else a tap-to-open notification |
 | `launch` | `app {name}` everywhere: an installed app by its name, matched against .desktop entries (Linux, `gio launch`), app names (Android), a plain program name (Windows `Start-Process`); never a shell. Android `close {name}` (Shizuku: am force-stop). Also `app {command}` (desktop, shell) / `open {path}` (desktop), `list {query?}` / `app {package}` (Android) | | |
-| `clipboard` | `get`, `set {text}` | wl-copy/wl-paste or AWT | set; get needs Shizuku |
+| `clipboard` | `get`, `set {text}` | wl-copy/wl-paste or AWT | Android get: a moment's invisible screen reads it (Shizuku or "display over other apps" to open it; screen on) |
 | `media` | `key {key: play\|pause\|play_pause\|next\|previous\|stop}`, `volume {level?, change?, mute?}`, `info` → `{players:[{app,state,title,artist,album,positionMs,durationMs}], playing}` | playerctl (MPRIS), wpctl / media keys + Windows.Media.Control (untested) | AudioManager; `info` needs notification access (MediaListener) |
 | `torch` | `set {on}` | – | flashlight |
 | `process` | `run {command, cwd?, stdin?, timeoutMs?}`, desktop also `list`, `kill {pid, force?}`, `end {name}` (every process of that program: SIGTERM, then forced after 3 s; never the DCM or its parents) | as the user | shell user with Shizuku, else app sandbox (`as` in the result) |
