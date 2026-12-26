@@ -50,7 +50,49 @@ open class FilesystemCapability(
         return (2..999).asSequence().map { File(f.parentFile, "$base ($it)$ext") }.first { !it.exists() }
     }
 
+    /**
+     * Files and folders whose names have every word of [query] ("tax invoice", "*.pdf", "holiday photos"), under
+     * [dir] (owner: "search all my files in my home dir or whichever path I ask"). Hidden folders, caches and build
+     * output are skipped unless the path points into them; newest first; stops after 8 s or 300 000 entries.
+     */
+    private fun search(dir: File, query: String, limit: Int): Pair<List<File>, Boolean> {
+        val q = query.trim().lowercase()
+        val glob = if ('*' in q || '?' in q) Regex(q.map { c -> when (c) { '*' -> ".*"; '?' -> "."; else -> Regex.escape(c.toString()) } }.joinToString("")) else null
+        val words = q.split(Regex("[\\s_\\-]+")).filter { it.isNotEmpty() }.map { if (it.length > 3) it.removeSuffix("s") else it }
+        val skip = setOf("node_modules", "__pycache__", "build", ".git", ".gradle", ".cache", "cache", "Cache", ".local", "proc", "sys", "dev")
+        val found = ArrayList<File>(); val queue = ArrayDeque(listOf(dir))
+        val until = System.currentTimeMillis() + 8_000; var seen = 0; var cut = false
+        while (queue.isNotEmpty()) {
+            if (System.currentTimeMillis() > until || seen > 300_000) { cut = true; break }
+            val d = queue.removeFirst()
+            val entries = d.listFiles() ?: continue
+            for (f in entries) {
+                seen++
+                val n = f.name.lowercase()
+                val hit = if (glob != null) glob.matches(n) else words.isNotEmpty() && words.all { n.contains(it) }
+                if (hit) found += f
+                if (f.isDirectory && !java.nio.file.Files.isSymbolicLink(f.toPath()) && !f.name.startsWith(".") && f.name !in skip) queue.addLast(f)
+            }
+        }
+        return found.sortedByDescending { it.lastModified() }.take(limit) to cut
+    }
+
     override val actions = mapOf(
+        // query: words of the name or a pattern (*.pdf); path: where to look (default: home).
+        "search" to act { a ->
+            val dir = path(a.strOrNull("path")?.takeIf { it.isNotBlank() } ?: "~")
+            if (!dir.isDirectory) throw ActionException("no folder $dir")
+            val q = a.str("query")
+            if (q.isBlank()) throw ActionException("query: what the file is called")
+            val (hits, cut) = withContext(Dispatchers.IO) { search(dir, q, a.intOr("limit", 15)) }
+            val day = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")
+            result("searched" to dir.absolutePath, "found" to hits.size,
+                "files" to hits.map { f ->
+                    mapOf("path" to f.absolutePath, "dir" to f.isDirectory, "size" to if (f.isFile) f.length() else null,
+                        "modified" to java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).format(day))
+                },
+                "note" to if (cut) "stopped early: a big folder; search a smaller one for more" else null)
+        },
         "list" to act { a ->
             val dir = path(a.strOrNull("path") ?: "~")
             val entries = withContext(Dispatchers.IO) { dir.listFiles() } ?: throw ActionException("can't list $dir")

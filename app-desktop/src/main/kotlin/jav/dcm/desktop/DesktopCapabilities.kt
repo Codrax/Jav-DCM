@@ -65,6 +65,35 @@ private suspend fun powershell(script: String) = execOk("powershell", "-NoProfil
 
 private fun path(p: String): File = File(if (p == "~" || p.startsWith("~/")) System.getProperty("user.home") + p.drop(1) else p)
 
+/** Commands terminal.run refuses even when the owner turned it on: wiping disks or the home folder, fork bombs. */
+private val DANGEROUS = Regex("""rm\s+(-\w*\s+)*-\w*[rR]\w*\s+(-\w+\s+)*(/|~|\${'$'}HOME|/\*|~/\*)\s*($|;|&)|\bmkfs|\bdd\b.*\bof=/dev/|:\(\)\s*\{|>\s*/dev/sd|\bformat\s+[a-z]:""")
+
+/**
+ * Ends every process of the program called [name] (the executable's name, e.g. "waterfox", "steam"): asks first
+ * (SIGTERM), forces what's still running after 3 s. Never this process or the ones that started it (Javy runs in java).
+ */
+private suspend fun endByName(name: String): kotlinx.serialization.json.JsonObject {
+    val want = name.trim().lowercase().removeSuffix(".exe").replace(" ", "")
+    if (want.length < 3) throw ActionException("name: the program's name, at least 3 letters")
+    val me = ProcessHandle.current()
+    val mine = generateSequence(me) { it.parent().orElse(null) }.map { it.pid() }.toSet()
+    val user = System.getProperty("user.name")
+    fun exe(p: ProcessHandle) = p.info().command().orElse("").substringAfterLast('/').substringAfterLast('\\').lowercase().removeSuffix(".exe")
+    val hits = ProcessHandle.allProcesses().toList().filter { p ->
+        p.pid() !in mine && p.info().user().orElse("").let { it == user || it.endsWith("\\$user") } &&
+            exe(p).let { e -> e.isNotEmpty() && (e == want || (e.startsWith(want)) || e.replace("-", "").replace("_", "") == want) }
+    }
+    if (hits.isEmpty()) {
+        val similar = ProcessHandle.allProcesses().toList().map { exe(it) }.filter { it.isNotEmpty() && (it.contains(want.take(4)) || want.contains(it)) }.distinct().take(5)
+        throw ActionException("no running program called \"$name\"" + if (similar.isNotEmpty()) " (running: ${similar.joinToString()})" else "")
+    }
+    val names = hits.map { exe(it) }.distinct()
+    hits.forEach { it.destroy() }
+    delay(3_000)
+    val forced = hits.filter { it.isAlive }.onEach { it.destroyForcibly() }
+    return result("ended" to names.joinToString(), "processes" to hits.size, "forced" to forced.size.takeIf { it > 0 })
+}
+
 /** Capabilities of a Linux or Windows PC. They act as the logged-in user. */
 fun desktopCapabilities(): List<Capability> = listOf(
     object : Capability("info", "Device info", "OS, host, user, CPU, memory, battery") {
@@ -234,9 +263,23 @@ fun desktopCapabilities(): List<Capability> = listOf(
                 val ok = if (a.boolOr("force", false)) p.destroyForcibly() else p.destroy()
                 result("signalled" to ok)
             },
+            // name: end a program by its name, every process of it (owner: terminate processes, not just close windows).
+            "end" to act { a -> endByName(a.str("name")) },
         )
     },
+    // Owner: "one for command line, to run commands (disabled by default)". Unlike process.run (for clients that call the
+    // proxy directly), Jav itself may use this one, once the owner turns it on.
+    object : Capability("terminal", "Command line", "Jav may run shell commands as you", enabledByDefault = false) {
+        override val actions = mapOf("run" to act { a ->
+            val cmd = a.str("command")
+            if (DANGEROUS.containsMatchIn(cmd)) throw ActionException("refused: that command could wipe or break the system")
+            val r = exec(shell(cmd), a.longOr("timeoutMs", 60_000), a.strOrNull("cwd")?.let(::path) ?: File(System.getProperty("user.home")), maxOut = 20_000)
+            result("exit" to r.exit, "output" to r.stdout.trim().takeLast(4_000), "errors" to r.stderr.trim().takeLast(1_500).ifEmpty { null },
+                "timedOut" to r.timedOut.takeIf { it })
+        })
+    },
     FilesystemCapability(File(System.getProperty("user.home"))),
+    usageCapability(),
     object : Capability("screenshot", "Screenshot", "Capture the screen") {
         override fun unavailableReason() = when {
             isWayland && !has("spectacle") && !has("grim") && !has("gnome-screenshot") -> "Wayland: needs spectacle, grim or gnome-screenshot"
@@ -297,11 +340,22 @@ fun desktopCapabilities(): List<Capability> = listOf(
                 kwin("result = {desktops: workspace.desktops.length, current: workspace.desktops.indexOf(workspace.currentDesktop) + 1, windows: workspace.windowList().filter(w => w.normalWindow).map(info)};", a) },
             "focus" to act { a -> if (isWindows) winWindow("focus", a) else
                 kwin("var w = pick(); if (w.minimized) w.minimized = false; workspace.currentDesktop = w.desktops[0] || workspace.currentDesktop; workspace.activeWindow = w; result = info(w);", a) },
+            // Owner: move windows to other desktops. match: the app or title ("this" / empty = the active window);
+            // to (or desktop): a number (1 = first), a desktop's name, next or previous; follow: go there too.
             "desktop" to act { a ->
                 if (isWindows) throw ActionException("moving windows between virtual desktops isn't supported on Windows: there's no public API for other apps' windows")
-                if (a.intOr("desktop", 0) < 1) throw ActionException("desktop: 1-based number")
-                kwin("var w = pick(); var d = workspace.desktops[A.desktop - 1]; if (!d) throw 'there are only ' + workspace.desktops.length + ' desktops'; " +
-                    "w.desktops = [d]; if (A.follow) { workspace.currentDesktop = d; workspace.activeWindow = w; } result = info(w);", a)
+                val to = (a.strOrNull("to") ?: a.strOrNull("desktop"))?.trim()
+                if (to.isNullOrEmpty()) throw ActionException("to: a desktop number (1 = first), its name, next or previous")
+                kwin("var all = workspace.windowList().filter(function (w) { return w.normalWindow; }); " +
+                    "var m = String(A.match || '').trim().toLowerCase(), w; " +
+                    "if (!m || m == 'this' || m == 'this window' || m == 'current' || m == 'active' || m == 'it') { w = workspace.activeWindow; if (!w || !w.normalWindow) throw 'no active window'; } else w = pick(); " +
+                    "var ds = workspace.desktops, here = ds.indexOf(w.desktops.length ? w.desktops[0] : workspace.currentDesktop), t = String(A.to !== undefined ? A.to : A.desktop).trim().toLowerCase(), n = -1; " +
+                    "if (t == 'next' || t == 'right') n = (here + 1) % ds.length; else if (t == 'previous' || t == 'prev' || t == 'left' || t == 'back') n = (here - 1 + ds.length) % ds.length; " +
+                    "else if (/^[0-9]+$/.test(t)) n = parseInt(t) - 1; " +
+                    "else { for (var k = 0; k < ds.length; k++) if (String(ds[k].name).toLowerCase() == t || String(ds[k].name).toLowerCase().indexOf(t) >= 0) { n = k; break; } } " +
+                    "if (n < 0 || n >= ds.length) throw 'no desktop \"' + t + '\" (there are ' + ds.length + ')'; " +
+                    "w.desktops = [ds[n]]; if (A.follow) { workspace.currentDesktop = ds[n]; workspace.activeWindow = w; } " +
+                    "result = {window: String(w.caption), app: String(w.resourceClass), desktop: n + 1, name: String(ds[n].name)};", a)
             },
             // Every window of the matching app, like clicking X (the app may still ask to save).
             "close" to act { a -> if (isWindows) winWindow("close", a) else

@@ -78,3 +78,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - Shizuku: verify screenshot/input/install on the S23 (needs the owner to allow the app in Shizuku).
 - Per-device keys rotate? E2E client↔device (planned in ../CLAUDE.md) would sit on top of this link.
 - `android-host/` (Android library): the engine holder and platform pieces, used by app-android and by the Javy app (`../Jav-Javy`). Group id `jav.dcm`.
+
+- **Owner's additions (2026-12-26):** `usage.get` (CPU, RAM, GPU, network, temperatures, busiest programs; Usage.kt on both),
+  `filesystem.search` (shared), `process.end {name}` (PC; the phone has `launch.close`), `terminal.run` (off by default,
+  visible to the brain, unlike the hidden `process.run`), `window.desktop` takes `to` = number, name, next or previous.
+

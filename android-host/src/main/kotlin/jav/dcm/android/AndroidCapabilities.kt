@@ -225,6 +225,18 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     "as" to if (viaShizuku) (if (ShizukuShell.isRoot()) "root" else "shell") else "app")
             })
         },
+        usageCapability(ctx),
+        // Owner: a command line Jav may use, off by default. Shizuku's shell when it's on, else this app's sandbox.
+        object : AndroidCapability(ctx, "terminal", "Command line", "Jav may run shell commands (Shizuku's shell, else the app sandbox)", enabledByDefault = false) {
+            override val actions = mapOf("run" to act { a ->
+                val cmd = a.str("command")
+                val viaShizuku = shizukuOn
+                val p = if (viaShizuku) ShizukuShell.process(cmd) else withContext(Dispatchers.IO) { ProcessBuilder("sh", "-c", cmd).start() }
+                val r = collect(p, a.longOr("timeoutMs", 60_000), null, maxOut = 1 shl 20)
+                result("exit" to r.exit, "output" to r.text.trim().takeLast(4_000), "errors" to r.stderr.trim().takeLast(1_500).ifEmpty { null },
+                    "timedOut" to r.timedOut.takeIf { it }, "as" to if (viaShizuku) (if (ShizukuShell.isRoot()) "root" else "shell") else "app")
+            })
+        },
         object : FilesystemCapability(Environment.getExternalStorageDirectory(), {
             if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) "needs \"All files access\" (open the app, or turn on Shizuku and re-enable)" else null
         }) {
