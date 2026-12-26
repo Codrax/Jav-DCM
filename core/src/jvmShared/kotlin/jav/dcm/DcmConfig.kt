@@ -64,7 +64,8 @@ object DcmConfigFile {
             key = d["key"]?.takeIf { it.length >= 16 } ?: Auth.newKey().also { created = true },
             name = d["name"]?.ifBlank { null } ?: defaultName,
             proxyHost = d["proxy_host"].orEmpty(),
-            proxyPort = d["proxy_port"]?.toIntOrNull() ?: 7720,
+            // 7721 was the proxy's old device port: the same proxy answers on 7720 (WebSocket /device).
+            proxyPort = (d["proxy_port"]?.toIntOrNull() ?: 7720).let { if (it == LEGACY_DEVICE_PORT) 7720 else it },
             listenHost = d["listen_host"]?.ifBlank { null } ?: "0.0.0.0",
             listenPort = d["listen_port"]?.toIntOrNull() ?: 7730,
             capabilities = ini["capabilities"].orEmpty().mapValues { (_, v) -> v.lowercase() in setOf("true", "yes", "on", "1") },

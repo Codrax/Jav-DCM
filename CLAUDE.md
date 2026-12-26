@@ -24,7 +24,7 @@ Jav-CAP consumes this repo through `includeBuild("../Jav-DCM")`: the coordinates
 ```bash
 ./gradlew :link:jvmTest                     # handshake, wrong key, unknown device, MITM relay, both dial directions
 ./gradlew :app-desktop:runDebug
-java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop.MainKt --dir /tmp/d2 --listen 0 --proxy 127.0.0.1:7721
+java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop.MainKt --dir /tmp/d2 --listen 0 --proxy 127.0.0.1:7720
 ./gradlew :app-android:installDebug
 ```
 `--render-png out.png` renders the debug UI offscreen.
