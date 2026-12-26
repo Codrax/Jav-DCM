@@ -105,21 +105,38 @@ private fun downloadParts(): File = if (isWindows) File(System.getProperty("java
     else File(System.getenv("XDG_CACHE_HOME")?.ifBlank { null } ?: (System.getProperty("user.home") + "/.cache"), "jav/downloads")
 
 /**
- * Download progress as a desktop notification (owner: category "Background task", any desktop): the freedesktop
- * notification service through notify-send (KDE, GNOME, XFCE, Cinnamon…), replaced in place (-p / -r). KDE draws the
- * `value` hint as a progress bar; GNOME ignores it, so the text has the percentage too. Windows: none yet.
+ * Download progress, one notification per download (owner: "use the KDE progress bar and one notification").
+ * KDE: Plasma's job tracker (KdeJobs, the one Dolphin's transfers use): one entry with a real bar, size and speed, which
+ * turns into "Finished" (with open buttons, from the destination) by itself. Elsewhere (GNOME,
+ * XFCE…): one freedesktop notification replaced in place (notify-send -p / -r), the percentage in its text.
+ * Windows: none yet.
  */
 private object DesktopDownloadNotes : DownloadListener {
-    private val ids = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val ids = java.util.concurrent.ConcurrentHashMap<String, String>()     // download → notification id
     private val lastAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val kde by lazy { !isWindows && System.getenv("XDG_CURRENT_DESKTOP").orEmpty().contains("KDE", true) }
+
+    private fun run(vararg cmd: String): String? = runCatching {
+        val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) { p.destroyForcibly(); null } else if (p.exitValue() == 0) out else null
+    }.getOrNull()
+
     override fun changed(d: DownloadInfo) {
-        if (isWindows || !has("notify-send")) return
+        if (isWindows) return
         val now = System.currentTimeMillis()
-        if (d.state == "downloading" && now - (lastAt[d.id] ?: 0) < 2_000) return
+        if (d.state == "downloading" && now - (lastAt[d.id] ?: 0) < 1_000) return
         lastAt[d.id] = now
+        if (kde && KdeJobs.show(d)) { if (d.state != "downloading") lastAt.remove(d.id); return }
+        notifySend(d)
+    }
+
+    private fun notifySend(d: DownloadInfo) {
+        if (!has("notify-send")) return
+        val r = DownloadsCapability::readable
         val (title, body) = when (d.state) {
-            "downloading" -> "Background task" to ("Downloading ${d.name}: " + (if (d.size > 0) "${d.percent} % (${DownloadsCapability.readable(d.done)} of ${DownloadsCapability.readable(d.size)})"
-                else DownloadsCapability.readable(d.done)) + (if (d.bytesPerSec > 0) ", ${DownloadsCapability.readable(d.bytesPerSec)}/s" else ""))
+            "downloading" -> "Downloading ${d.name}" to ((if (d.size > 0) "${d.percent} % · ${r(d.done)} of ${r(d.size)}" else r(d.done)) +
+                (if (d.bytesPerSec > 0) " · ${r(d.bytesPerSec)}/s" else ""))
             "done" -> "Download finished" to "${d.name} is in ${File(d.path).parent}"
             "failed" -> "Download failed" to "${d.name}: ${d.error}"
             else -> "Download cancelled" to d.name
@@ -127,14 +144,9 @@ private object DesktopDownloadNotes : DownloadListener {
         val cmd = mutableListOf("notify-send", "-p", "-a", "Javy", "-i", if (d.state == "failed") "dialog-error" else "folder-download",
             "-c", if (d.state == "downloading") "transfer" else "transfer.complete")
         ids[d.id]?.let { cmd += listOf("-r", it) }
-        if (d.state == "downloading") { cmd += listOf("-h", "int:value:${d.percent.coerceAtLeast(0)}", "-u", "low") }
+        if (d.state == "downloading") cmd += listOf("-h", "int:value:${d.percent.coerceAtLeast(0)}", "-u", "low", "-h", "boolean:transient:true")
         cmd += listOf(title, body)
-        runCatching {
-            val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText().trim()
-            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
-            out.lines().lastOrNull()?.trim()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }?.let { ids[d.id] = it }
-        }
+        run(*cmd.toTypedArray())?.lines()?.lastOrNull()?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.let { ids[d.id] = it }
         if (d.state != "downloading") { ids.remove(d.id); lastAt.remove(d.id) }
     }
 }

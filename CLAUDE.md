@@ -140,3 +140,6 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   Progress notification, category "Background task" (owner): Android channel `dcm_background`; Linux freedesktop
   notifications via notify-send (KDE, GNOME, …; replaced in place, KDE draws the `value` hint as a bar, the text has the
   percentage for GNOME). Windows: no notification yet. The brain watches it (Jav-Brain: background jobs).
+  KDE (owner: "the KDE progress bar and one notification"): Plasma's job tracker instead (KdeJobs.kt, org.kde.JobViewServer
+  over dbus-java, the entry Dolphin's transfers get); no notify-send then. Plasma drops an entry when the D-Bus connection
+  that made it closes: one connection stays open (one-off gdbus calls lost it at once).

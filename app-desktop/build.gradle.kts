@@ -13,6 +13,9 @@ dependencies {
     implementation(project(":debug-ui"))
     implementation(compose.desktop.currentOs)
     implementation(libs.coroutines.swing)
+    // Plasma's job tracker for download progress (KdeJobs.kt): a D-Bus connection that stays open.
+    implementation(libs.dbus.java.core)
+    implementation(libs.dbus.java.unixsocket)
 }
 
 val dcmVersion = "0.1.3"
