@@ -272,7 +272,7 @@ fun androidCapabilities(ctx: Context): List<Capability> {
         },
         jav.dcm.DownloadsCapability(FilesystemCapability(Environment.getExternalStorageDirectory())::resolveInHome, {
             if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) "needs \"All files access\" (switch Files on first)" else null
-        }, PhoneDownloadNotes(ctx)),
+        }, PhoneDownloadNotes(ctx), java.io.File(ctx.cacheDir, "downloads")),
         object : FilesystemCapability(Environment.getExternalStorageDirectory(), {
             if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) "needs \"All files access\" (open the app, or turn on Shizuku and re-enable)" else null
         }) {

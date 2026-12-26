@@ -100,6 +100,10 @@ private suspend fun endByName(name: String): kotlinx.serialization.json.JsonObje
 /** Capabilities of a Linux or Windows PC. They act as the logged-in user. */
 private val desktopFiles = FilesystemCapability(File(System.getProperty("user.home")))
 
+/** Unfinished downloads: the user's cache folder (owner: not in ~ itself; /tmp is RAM on many Linux systems). */
+private fun downloadParts(): File = if (isWindows) File(System.getProperty("java.io.tmpdir"), "jav-downloads")
+    else File(System.getenv("XDG_CACHE_HOME")?.ifBlank { null } ?: (System.getProperty("user.home") + "/.cache"), "jav/downloads")
+
 /**
  * Download progress as a desktop notification (owner: category "Background task", any desktop): the freedesktop
  * notification service through notify-send (KDE, GNOME, XFCE, Cinnamon…), replaced in place (-p / -r). KDE draws the
@@ -319,7 +323,7 @@ fun desktopCapabilities(): List<Capability> = listOf(
         })
     },
     desktopFiles,
-    DownloadsCapability(desktopFiles::resolveInHome, listener = DesktopDownloadNotes),
+    DownloadsCapability(desktopFiles::resolveInHome, listener = DesktopDownloadNotes, partDir = downloadParts()),
     usageCapability(),
     object : Capability("screenshot", "Screenshot", "Capture the screen") {
         override fun unavailableReason() = when {

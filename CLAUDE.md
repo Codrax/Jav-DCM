@@ -131,8 +131,12 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   calendar named, else the one picked in Javy (prefs "dcm_calendar"), else the primary one. Delete = the whole event
   (every occurrence of a repeating one), Ask by default.
 - **Downloads** (owner: "download the latest CachyOS ISO", in the background with a progress bar and a notification):
-  capability `download` (DownloadsCapability, shared): `start {url, to?}` answers once the file starts coming and keeps
-  going; `status {id?}`, `cancel {id?}`. ~/Downloads by default, inside home, never over a file, web pages refused.
+  capability `download` (DownloadsCapability, shared): `start {url, to?}` starts it in the background, waits up to 5 s in
+  case it finishes, then answers with its progress and keeps going (owner: Jav waited on the old filesystem.download for a
+  2.6 GB ISO); `download {url, to?}` waits for the whole file (hidden from Jav, like filesystem.download); `status {id?}`,
+  `cancel {id?}`. ~/Downloads by default (an empty `to` too: it once landed in ~ itself), inside home, never over a file,
+  web pages refused. Unfinished parts live outside the owner's folders (owner): ~/.cache/jav/downloads on the PC (same
+  disk, not /tmp's RAM), the app's cache on the phone (copied over at the end).
   Progress notification, category "Background task" (owner): Android channel `dcm_background`; Linux freedesktop
   notifications via notify-send (KDE, GNOME, …; replaced in place, KDE draws the `value` hint as a bar, the text has the
   percentage for GNOME). Windows: no notification yet. The brain watches it (Jav-Brain: background jobs).

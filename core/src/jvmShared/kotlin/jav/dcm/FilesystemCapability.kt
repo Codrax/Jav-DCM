@@ -155,14 +155,16 @@ open class FilesystemCapability(
         "download" to act { a ->
             val url = a.str("url").trim()
             if (!url.startsWith("https://") && !url.startsWith("http://")) throw ActionException("not a web link: $url")
-            val target = inHome(path(a.strOrNull("to") ?: "~/Downloads"))
+            // An empty `to` (the brain's grammar sends every key) is ~/Downloads too (owner: it landed in ~ itself).
+            val to = a.strOrNull("to")?.trim().orEmpty()
+            val target = inHome(path(to.ifEmpty { "~/Downloads" }))
             val f = withContext(Dispatchers.IO) {
                 val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 15_000; c.readTimeout = 30_000; c.instanceFollowRedirects = true
                 c.setRequestProperty("User-Agent", "Jav/0.1 (local voice assistant)")
                 try {
                     if (c.responseCode !in 200..299) throw ActionException("${c.responseCode} from $url")
-                    val file = free(if (target.isDirectory || a.strOrNull("to").isNullOrBlank() || a.str("to").endsWith("/")) {
+                    val file = free(if (target.isDirectory || to.isEmpty() || to.endsWith("/")) {
                         target.mkdirs()
                         File(target, fileName(url, c.contentType))
                     } else target)

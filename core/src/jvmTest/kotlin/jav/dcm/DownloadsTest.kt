@@ -32,10 +32,13 @@ class DownloadsTest {
         try {
             val home = Files.createTempDirectory("jav-home").toFile()
             val seen = mutableListOf<DownloadInfo>()
-            val dl = DownloadsCapability(FilesystemCapability(home)::resolveInHome, listener = { seen += it })
+            val parts = Files.createTempDirectory("jav-parts").toFile()
+            val dl = DownloadsCapability(FilesystemCapability(home)::resolveInHome, listener = { seen += it }, partDir = parts)
             val base = "http://127.0.0.1:${server.address.port}"
-            val r = dl.actions.getValue("start")(args("url" to "$base/os.iso"))
+            val r = dl.actions.getValue("start")(args("url" to "$base/os.iso", "to" to ""))
             val id = r["id"]!!.jsonPrimitive.content
+            assertEquals("done", r["state"]!!.jsonPrimitive.content)   // 12 chunks, ~1.8 s: within the 5 s it waits
+
             assertEquals("os.iso", r["name"]!!.jsonPrimitive.content)
             var state = ""
             repeat(100) { if (state != "done") { delay(100)
@@ -45,11 +48,16 @@ class DownloadsTest {
             val f = java.io.File(home, "Downloads/os.iso")
             assertTrue(f.readBytes().contentEquals(body))
             assertTrue(seen.any { it.state == "downloading" && it.done > 0 } && seen.last().state == "done", seen.map { it.state to it.done }.toString())
+            assertTrue(home.walk().none { it.name.endsWith(".part") } && parts.listFiles().orEmpty().isEmpty())
             assertFailsWith<ActionException> { dl.actions.getValue("start")(args("url" to "$base/page")) }
+
             // Never over an existing file.
+            // download.download waits for the whole file.
+            val w = dl.actions.getValue("download")(args("url" to "$base/os.iso"))
+            assertEquals("done", w["state"]!!.jsonPrimitive.content); assertEquals("os (1).iso", w["name"]!!.jsonPrimitive.content)
             val r2 = dl.actions.getValue("start")(args("url" to "$base/os.iso"))
-            assertEquals("os (1).iso", r2["name"]!!.jsonPrimitive.content)
-            dl.actions.getValue("cancel")(args())
+            assertEquals("os (2).iso", r2["name"]!!.jsonPrimitive.content)
+            runCatching { dl.actions.getValue("cancel")(args()) }   // done within the 5 s: nothing left to cancel
         } finally { server.stop(0) }
     }
 }
