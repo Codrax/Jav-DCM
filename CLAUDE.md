@@ -117,3 +117,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   `content://org.tasks.api/v0/tasks` (TasksOrg.kt; dates epoch ms there, local `YYYY-MM-DD` / `YYYY-MM-DDTHH:MM` here;
   search is a regex, so the owner's words are escaped). Unavailable when Tasks.org isn't installed or has no API. Empty
   arguments mean "not given" (the brain's grammar sends every key), "none" clears notes / due.
+- Tasks.org lists and reminders (owner): new tasks go to the list named, else the one picked in Javy's Settings (next to
+  the Tasks switch, `TasksOrg.defaultList`, prefs "dcm_tasks"), else the list with most open tasks. View / edit / complete
+  look in every list unless one is named (`list`); edittask `move_to` moves. Due date and reminder are separate (owner): a
+  due date also adds a "when due" reminder (relative_due, offset 0: it follows the date); `reminder` = a timed one
+  (date_time), replacing the earlier timed ones; "none" clears either.
