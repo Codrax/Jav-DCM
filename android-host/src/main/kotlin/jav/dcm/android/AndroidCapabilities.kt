@@ -236,6 +236,13 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 val out = if (bmp.width > maxW) android.graphics.Bitmap.createScaledBitmap(bmp, maxW, bmp.height * maxW / bmp.width, true) else bmp
                 val bytes = java.io.ByteArrayOutputStream().also { out.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
                 result("format" to "png", "width" to out.width, "height" to out.height, "base64" to bytes.b64())
+            }, "save" to act { _ ->
+                // Saved by the shell (Shizuku) into the phone's Screenshots folder; the media scan makes it show in the gallery.
+                val name = "Screenshot_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".png"
+                val path = "/sdcard/Pictures/Screenshots/$name"
+                shizuku("mkdir -p /sdcard/Pictures/Screenshots && screencap -p ${shellQuote(path)}", 15_000)
+                runCatching { shizuku("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${shellQuote("file://$path")}") }
+                result("path" to path)
             })
         },
         object : AndroidCapability(ctx, "input", "Input", "Tap, swipe, type text and press keys", needsShizuku = true) {

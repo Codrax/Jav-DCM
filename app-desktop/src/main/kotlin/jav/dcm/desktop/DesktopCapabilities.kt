@@ -211,8 +211,7 @@ fun desktopCapabilities(): List<Capability> = listOf(
             !isWayland && GraphicsEnvironment.isHeadless() -> "no display"
             else -> null
         }
-        override val actions = mapOf("take" to act { a ->
-            val img: BufferedImage = if (isWayland) {
+        private suspend fun capture(): BufferedImage = if (isWayland) {
                 val tmp = Files.createTempFile("jav-shot", ".png").toFile()
                 try {
                     when {
@@ -227,9 +226,20 @@ fun desktopCapabilities(): List<Capability> = listOf(
                     .map { it.defaultConfiguration.bounds }.reduce { acc, r -> acc.union(r) }
                 Robot().createScreenCapture(Rectangle(bounds))
             }
-            val png = encodePng(img, a.intOr("maxWidth", 1920))
-            result("format" to "png", "width" to png.second, "height" to png.third, "base64" to png.first.b64())
-        })
+        override val actions = mapOf(
+            "take" to act { a ->
+                val png = encodePng(capture(), a.intOr("maxWidth", 1920))
+                result("format" to "png", "width" to png.second, "height" to png.third, "base64" to png.first.b64())
+            },
+            // Saves to ~/Pictures/Screenshots and returns the path (what the brain uses: no image bytes for the model).
+            "save" to act { _ ->
+                val img = capture()
+                val dir = File(System.getProperty("user.home"), "Pictures/Screenshots").apply { mkdirs() }
+                val f = File(dir, "Screenshot_" + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".png")
+                withContext(Dispatchers.IO) { ImageIO.write(img, "png", f) }
+                result("path" to f.absolutePath, "width" to img.width, "height" to img.height)
+            },
+        )
     },
     object : Capability("input", "Keyboard input", "Type text and press key combinations into the focused window") {
         override fun unavailableReason() = when {

@@ -48,6 +48,22 @@ open class FilesystemCapability(
             result("path" to f.absolutePath, "size" to f.length())
         },
         "mkdir" to act { a -> val f = path(a.str("path")); f.mkdirs(); result("path" to f.absolutePath, "dir" to f.isDirectory) },
+        // Moves a file or folder inside the home folder (the brain may call this one): never overwrites, `to` may be a folder.
+        "move" to act { a ->
+            val from = path(a.str("from")).canonicalFile
+            var to = path(a.str("to")).let { if (it.isDirectory) File(it, from.name) else it }.canonicalFile
+            val root = home.canonicalFile
+            fun inHome(f: File) = f.path == root.path || f.path.startsWith(root.path + File.separator)
+            if (!inHome(from) || !inHome(to)) throw ActionException("only inside ${root.path}")
+            if (!from.exists()) throw ActionException("not found: $from" + (from.parentFile?.list()?.take(8)?.let { " (there: ${it.joinToString()})" } ?: ""))
+            if (to.exists()) throw ActionException("already exists: $to")
+            if (to.path.startsWith(from.path + File.separator)) throw ActionException("can't move a folder into itself")
+            withContext(Dispatchers.IO) {
+                to.parentFile?.mkdirs()
+                if (!from.renameTo(to)) { from.copyRecursively(to); from.deleteRecursively() }
+            }
+            result("from" to from.path, "to" to to.path)
+        },
         "delete" to act { a ->
             val f = path(a.str("path"))
             if (f.isDirectory && !a.boolOr("recursive", false) && (f.list()?.isNotEmpty() == true)) throw ActionException("directory not empty (recursive=true)")
