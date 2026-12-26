@@ -32,6 +32,28 @@ object SpecialAccess {
     fun localNetworkGranted(a: android.content.Context) =
         Build.VERSION.SDK_INT < 37 || a.checkSelfPermission(LOCAL_NETWORK) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
+    /**
+     * The "Allow" of one capability (owner: the buttons didn't open the prompt): asks for its own missing permissions,
+     * whether or not it's switched on. Android shows no prompt again for a permission denied twice: then (asked before
+     * and no rationale due) its app info page opens, where the permission is turned on by hand. False = nothing missing.
+     */
+    fun requestFor(a: Activity, capabilityId: String): Boolean {
+        val cap = DcmHolder.engine(a).allCapabilities.filterIsInstance<AndroidCapability>().firstOrNull { it.id == capabilityId } ?: return false
+        val missing = Grants.missing(a, cap.permissions)
+        if (missing.isEmpty()) return false
+        val prefs = a.getSharedPreferences("dcm_asked", android.content.Context.MODE_PRIVATE)
+        val blocked = missing.any { prefs.getBoolean(it, false) && !a.shouldShowRequestPermissionRationale(it) }
+        if (blocked) openAppInfo(a)
+        else {
+            prefs.edit().apply { missing.forEach { putBoolean(it, true) } }.apply()
+            a.requestPermissions(missing.toTypedArray(), Grants.REQUEST_CODE)
+        }
+        return true
+    }
+
+    fun openAppInfo(a: Activity) = a.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+
     /** Runtime permissions of every enabled capability that are still missing. */
     fun requestForEnabled(a: Activity) {
         val engine = DcmHolder.engine(a)
