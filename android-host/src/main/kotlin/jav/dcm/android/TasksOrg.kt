@@ -232,6 +232,16 @@ object TasksOrg {
             result("created" to v.getAsString("title"), "id" to id, "list" to (list?.title ?: "Tasks.org's default list"),
                 "reminder" to remind?.takeIf { it > 0 }?.let { fmt(it, false) })
         },
+        // The lists (owner: "can it check which lists are available?"), with their open tasks and where new ones go.
+        "viewlists" to act { _ ->
+            val (lists, rows) = withContext(Dispatchers.IO) { lists(ctx) to all(ctx) }
+            val target = withContext(Dispatchers.IO) { listFor(ctx, null) }
+            result("lists" to lists.map { l -> buildMap<String, Any?> {
+                put("name", l.title); put("open", rows.count { it.listId == l.id && !it.done })
+                if (!l.writable) put("read_only", true)
+                if (l.id == target?.id) put("new_tasks_go_here", true)
+            } })
+        },
         // search? (words in the title or notes), done? (false = open ones, the default; true = finished; "all"), limit?
         "viewtasks" to act { a ->
             val done = when (a.strOrNull("done")?.trim()?.lowercase()) { null, "", "false" -> false; "true" -> true; else -> null }
