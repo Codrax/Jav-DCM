@@ -335,8 +335,13 @@ private suspend fun Context.packageForName(name: String): String = withContext(D
     val pm = packageManager
     val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }.distinctBy { it.second }
+    // Every word said found in the label or the package: "YouTube Music" is labelled "YT Music", but its package is
+    // …youtube.music (and plain YouTube's has no "music").
+    val words = want.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 && it != "app" }
     (apps.firstOrNull { it.first.lowercase() == want }
         ?: apps.filter { it.first.lowercase().startsWith(want) }.minByOrNull { it.first.length }
+        ?: apps.filter { (l, pk) -> words.isNotEmpty() && words.all { w -> l.lowercase().contains(w) || pk.lowercase().contains(w) } }
+            .minByOrNull { it.first.length + it.second.length }
         ?: apps.filter { it.first.lowercase().contains(want) || it.second.lowercase().contains(want) }.minByOrNull { it.first.length })
         ?.second
         ?: throw ActionException("no app called \"$name\" on this phone" +
