@@ -69,7 +69,35 @@ object TasksOrg {
         }
     }
 
-    private data class Row(val id: Long, val title: String, val notes: String?, val due: String?, val priority: String, val done: Boolean)
+    private data class Row(val id: Long, val title: String, val notes: String?, val due: String?, val priority: String, val done: Boolean,
+                           val listId: Long = 0)
+    private data class TaskList(val id: Long, val title: String, val writable: Boolean)
+
+    private val LISTS: Uri = Uri.parse("content://org.tasks.api/v0/lists")
+
+    private fun lists(ctx: Context): List<TaskList> {
+        val out = mutableListOf<TaskList>()
+        ctx.contentResolver.query(LISTS.buildUpon().appendQueryParameter("limit", "1000").build(), null, null, null, null)?.use { c ->
+            val id = c.getColumnIndex("_id"); val title = c.getColumnIndex("title"); val access = c.getColumnIndex("access")
+            while (c.moveToNext()) out += TaskList(c.getLong(id), if (title >= 0) c.getString(title).orEmpty() else "",
+                access < 0 || c.getString(access) != "read_only")
+        }
+        return out
+    }
+
+    /**
+     * The list a new task goes to (owner: "it said it succeeded, but I don't see a task": Tasks.org's default list wasn't
+     * the one in use): the list named, else the writable list holding most open tasks, else Tasks.org's default.
+     */
+    private fun listFor(ctx: Context, named: String?): TaskList? {
+        val all = lists(ctx).filter { it.writable }
+        named?.trim()?.takeIf { it.isNotEmpty() && it != "none" }?.let { n ->
+            return all.firstOrNull { norm(it.title) == norm(n) } ?: all.firstOrNull { norm(it.title).contains(norm(n)) }
+                ?: throw ActionException("no list called \"$n\" (lists: ${all.joinToString { it.title }})")
+        }
+        val open = all(ctx).filter { !it.done }.groupingBy { it.listId }.eachCount()
+        return all.filter { (open[it.id] ?: 0) > 0 }.maxByOrNull { open[it.id] ?: 0 }
+    }
 
     /**
      * Every task (up to 1000), read by column name. Tasks.org gives 0, not null, for "no due date" / "not completed"
@@ -81,14 +109,14 @@ object TasksOrg {
         ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
             fun col(n: String) = c.getColumnIndex(n)
             val id = col("_id"); val title = col("title"); val notes = col("notes"); val due = col("due_date")
-            val allDay = col("due_all_day"); val prio = col("priority"); val done = col("completed_at")
+            val allDay = col("due_all_day"); val prio = col("priority"); val done = col("completed_at"); val list = col("list_id")
             fun long(i: Int) = if (i < 0 || c.isNull(i)) 0L else c.getLong(i)
             while (c.moveToNext()) {
                 val d = long(due)
                 rows += Row(long(id), if (title >= 0) c.getString(title).orEmpty() else "",
                     if (notes >= 0) c.getString(notes)?.takeIf { it.isNotBlank() } else null,
                     if (d > 0) fmt(d, allDay >= 0 && long(allDay) != 0L) else null,
-                    if (prio >= 0) c.getString(prio) ?: "none" else "none", long(done) > 0)
+                    if (prio >= 0) c.getString(prio) ?: "none" else "none", long(done) > 0, long(list))
             }
         } ?: throw ActionException("Tasks.org didn't answer (is it installed and up to date?)")
         return rows
@@ -135,22 +163,26 @@ object TasksOrg {
         "createtask" to act { a ->
             val v = ContentValues().apply { fill(a, creating = true) }
             if (!v.containsKey("title")) throw ActionException("missing argument \"title\"")
+            val list = withContext(Dispatchers.IO) { listFor(ctx, a.strOrNull("list")) }
+            list?.let { v.put("list_id", it.id) }
             val uri = withContext(Dispatchers.IO) { ctx.contentResolver.insert(TASKS, v) } ?: throw ActionException("Tasks.org didn't save it")
-            result("created" to v.getAsString("title"), "id" to uri.lastPathSegment?.toLongOrNull())
+            result("created" to v.getAsString("title"), "id" to uri.lastPathSegment?.toLongOrNull(), "list" to (list?.title ?: "Tasks.org's default list"))
         },
         // search? (words in the title or notes), done? (false = open ones, the default; true = finished; "all"), limit?
         "viewtasks" to act { a ->
             val done = when (a.strOrNull("done")?.trim()?.lowercase()) { null, "", "false" -> false; "true" -> true; else -> null }
             val q = a.strOrNull("search")?.trim().orEmpty()
             val rows = withContext(Dispatchers.IO) { all(ctx) }
+            val names = withContext(Dispatchers.IO) { lists(ctx) }.associate { it.id to it.title }
             val hits = rows.filter { (done == null || it.done == done) && (q.isEmpty() || matches(it, q)) }
-            result("tasks" to hits.take(a.intOr("limit", 30).coerceIn(1, 100)).map { it.map() }, "total" to hits.size,
+            result("tasks" to hits.take(a.intOr("limit", 30).coerceIn(1, 100)).map { r -> r.map() + ("list" to names[r.listId]) }, "total" to hits.size,
                 "open" to rows.count { !it.done }, "finished" to rows.count { it.done })
         },
         // task (its title, a part of it, or its id), then what changes: title?, notes?, due? ("none" clears), priority?, done?
         "edittask" to act { a ->
             val v = ContentValues().apply { fill(a, creating = false) }
-            if (v.size() == 0) throw ActionException("nothing to change: give title, notes, due, priority or done")
+            a.strOrNull("list")?.trim()?.takeIf { it.isNotEmpty() }?.let { n -> withContext(Dispatchers.IO) { listFor(ctx, n) }?.let { v.put("list_id", it.id) } }
+            if (v.size() == 0) throw ActionException("nothing to change: give title, notes, due, priority, list or done")
             val row = withContext(Dispatchers.IO) { resolve(ctx, a.str("task")) }
             change(ctx, row, v)
             result("changed" to row.title, "id" to row.id, "fields" to v.keySet().sorted())
