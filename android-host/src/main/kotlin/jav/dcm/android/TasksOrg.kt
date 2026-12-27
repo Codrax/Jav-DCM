@@ -45,8 +45,9 @@ object TasksOrg {
     /** "2026-12-27" (all day) or "2026-12-27T17:00" / "2026-12-27 17:00" → (epoch ms, all day). */
     private fun parseDate(s: String): Pair<Long, Boolean> {
         val t = s.trim().replace(' ', 'T')
-        runCatching { return LocalDate.parse(t).atStartOfDay(zone).toInstant().toEpochMilli() to true }
-        runCatching { return LocalDateTime.parse(if (t.count { it == ':' } == 1) "$t:00" else t).atZone(zone).toInstant().toEpochMilli() to false }
+        // Lenient (owner's log: a brain asked for 2026-12-33): days past the month's end roll over.
+        runCatching { return LocalDate.parse(t, java.time.format.DateTimeFormatter.ISO_LOCAL_DATE.withResolverStyle(java.time.format.ResolverStyle.LENIENT)).atStartOfDay(zone).toInstant().toEpochMilli() to true }
+        runCatching { return LocalDateTime.parse(if (t.count { it == ':' } == 1) "$t:00" else t, java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME.withResolverStyle(java.time.format.ResolverStyle.LENIENT)).atZone(zone).toInstant().toEpochMilli() to false }
         throw ActionException("can't read the date \"$s\": use YYYY-MM-DD or YYYY-MM-DDTHH:MM")
     }
 
