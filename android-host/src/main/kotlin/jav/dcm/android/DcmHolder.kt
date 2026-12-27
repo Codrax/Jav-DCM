@@ -26,6 +26,8 @@ object DcmHolder {
     fun launch(block: suspend CoroutineScope.() -> Unit) = scope.launch(block = block)
     /** After every action the proxy ran (the host refreshes its notification: the visible sign of what was done). */
     @Volatile var onAction: (Context) -> Unit = {}
+    /** The host app's own capabilities (Javy: voice notes), set before the engine is made. */
+    @Volatile var extraCapabilities: (Context) -> List<jav.dcm.Capability> = { emptyList() }
 
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var wakeLock: android.os.PowerManager.WakeLock? = null
@@ -75,7 +77,7 @@ object DcmHolder {
     fun engine(context: Context): DcmEngine {
         engine?.let { return it }
         val ctx = context.applicationContext
-        val caps = androidCapabilities(ctx)
+        val caps = androidCapabilities(ctx) + extraCapabilities(ctx)
         val config = load(ctx, caps)
         val identity = TlsIdentity.loadOrCreate(File(ctx.filesDir, "dcm-tls.p12"), "jav-dcm ${config.uuid}")
         return DcmEngine(

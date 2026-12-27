@@ -172,3 +172,4 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   title, birthday + other dates, addresses, relations, websites, chat, notes). `Relations` (core jvmShared) maps relation
   words ("my mom", "boss", "wife") to kinds; "my mom" = the phone's "Me" profile relations that fit, else a contact named or
   nicknamed so (CardDAV: the card named by `me =` in caldav-accounts.conf). Used by viewcontacts, edit/delete, dial and SMS.
+- `DcmHolder.extraCapabilities` (android-host): the host app's own capabilities, set before the engine is made (Javy: `voice`).
