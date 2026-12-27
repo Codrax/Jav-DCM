@@ -34,7 +34,7 @@ object Relations {
     private val NARROW = mapOf("son" to "child", "daughter" to "child", "wife" to "spouse", "husband" to "spouse")
 
     private val BY_KEY: Map<String, List<String>> = WORDS.flatMap { (k, ws) -> ws.map { SearchText.key(it) to k } }
-        .groupBy({ it.first }, { it.second })
+        .groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }   // "co worker" and "coworker" are one key
 
     /**
      * The kinds a phrase asks for: "my mom" → [mother], "Mom" → [mother], "my brother" → [brother], "sibling" → [sister,
