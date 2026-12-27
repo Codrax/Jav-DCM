@@ -151,3 +151,7 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - **Screenless devices ask through the brain** (the CalDAV / email / Matrix servers): `DcmEngine.askThroughClient` makes
   "ask" levels usable without a `confirm` hook: such an action without `_confirmed: true` fails with "CONFIRM: <what>";
   the brain asks on the owner's screen and sends it again with `_confirmed`.
+- **Notifications** (owner: the proxy's notification bucket): `DcmEngine.notify(source, title, text, key)` sends a
+  `notification` event on the link (queued, newest 200, while it's down). `NotifySettings` reads a module's `[notifications]`
+  section (enabled, every); `DcmConfigFile.save(extra = …)` keeps such a section when the conf is rewritten.
+

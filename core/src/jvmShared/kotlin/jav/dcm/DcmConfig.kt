@@ -157,7 +157,8 @@ object DcmConfigFile {
      * Capabilities the owner set are written as lines; the rest as a commented-out default (`#poweroff=off`), so a file
      * written by one host doesn't pin another's default ([ask]: the host has a confirm popup, see [DcmConfig.level]).
      */
-    fun save(file: File, c: DcmConfig, all: List<Capability>, ask: Boolean = true) {
+    /** [extra]: a module's own sections, written after [levels] (Jav-Email's / Jav-Matrix's [notifications]). */
+    fun save(file: File, c: DcmConfig, all: List<Capability>, ask: Boolean = true, extra: String = "") {
         file.absoluteFile.parentFile?.mkdirs()
         // Written beside, then renamed: a crash mid-write never leaves a half file (it holds the identity).
         val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
@@ -194,6 +195,7 @@ object DcmConfigFile {
                         ?: appendLine("#$k=${Levels.DEFAULTS[k]?.let { d -> if (!ask && d == Levels.ASK) Levels.OFF else d } ?: Levels.ON}")
                 }
             }
+            if (extra.isNotBlank()) { appendLine(); appendLine(extra.trimEnd()) }
         })
         runCatching { java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE) }
             .getOrElse { java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
