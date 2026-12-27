@@ -169,6 +169,34 @@ class DcmEngine(
     private val canAsk get() = confirm != null || askThroughClient
 
     /** Tell the proxy (and the UI) the capability list changed. */
+    /** Notifications waiting for the proxy link (sent as soon as it's up; the newest 200 kept). */
+    private val pendingNotes = ArrayDeque<JsonObject>()
+
+    /**
+     * Something new for the owner (owner: "the email client, matrix client can push to the notification stack when something
+     * new happens"): a `notification` event on the proxy link, into the proxy's notification bucket. [source] = the
+     * capability ("email", "message"), [key] = what makes it one thing (a message id) so the proxy keeps it once.
+     */
+    fun notify(source: String, title: String, text: String = "", key: String = "", at: Long = System.currentTimeMillis()) {
+        val note = buildJsonObject {
+            put("source", JsonPrimitive(source)); put("title", JsonPrimitive(title)); put("text", JsonPrimitive(text))
+            put("key", JsonPrimitive(key)); put("at", JsonPrimitive(at))
+        }
+        synchronized(pendingNotes) { pendingNotes.addLast(note); while (pendingNotes.size > 200) pendingNotes.removeFirst() }
+        flushNotes()
+    }
+
+    private fun flushNotes() {
+        val l = current?.takeIf { it.isOpen } ?: return
+        scope.launch {
+            while (true) {
+                val n = synchronized(pendingNotes) { pendingNotes.firstOrNull() } ?: break
+                if (runCatching { l.event("notification", n) }.isFailure) break
+                synchronized(pendingNotes) { if (pendingNotes.firstOrNull() === n) pendingNotes.removeFirst() }
+            }
+        }
+    }
+
     fun capabilitiesChanged() {
         _capsVersion.update { it + 1 }
         val l = current ?: return
@@ -251,6 +279,7 @@ class DcmEngine(
                 since = System.currentTimeMillis(), lastError = null)
         }
         log(LogLevel.INFO, "Connected to proxy ${l.peer.uuid} at ${l.remoteAddress} (${if (l.dialedByDevice) "we dialed" else "proxy dialed"})")
+        flushNotes()
     }
 
     // ------------------------------------------------------------ actions

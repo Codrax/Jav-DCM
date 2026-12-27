@@ -37,6 +37,7 @@ both: {"t":"ready"}
 | `{"t":"req","id":n,"action":"cap.verb","args":{…}}` | proxy → device | run an action |
 | `{"t":"res","id":n,"ok":true,"data":{…}}` / `{"t":"res","id":n,"ok":false,"error":"…"}` | device → proxy | its result |
 | `{"t":"event","action":"capabilities","data":{"active":[…]}}` | device → proxy | the capability set changed (toggled, permission granted, Shizuku started) |
+| `{"t":"event","action":"notification","data":{"source":"email","title":"…","text":"…","key":"…","at":ms}}` | device → proxy | something new for the owner, into the proxy's notification bucket (`DcmEngine.notify`; queued while the link is down) |
 | `{"t":"ping"}` / `{"t":"pong"}` | both | every 20 s; no traffic for 65 s = dead link |
 
 ## Capabilities
