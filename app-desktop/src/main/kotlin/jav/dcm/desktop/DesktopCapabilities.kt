@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
 import java.awt.Desktop
 import java.awt.GraphicsEnvironment
 import java.awt.Rectangle
@@ -417,7 +418,7 @@ fun desktopCapabilities(): List<Capability> = listOf(
             // Every window of the matching app, like clicking X (the app may still ask to save).
             "close" to act { a -> if (isWindows) winWindow("close", a) else
                 kwin("var m = String(A.match || '').toLowerCase(); if (!m) throw 'give \"match\" (app or title text)'; " +
-                    "var hit = workspace.windowList().filter(function (w) { return w.normalWindow && (String(w.resourceClass).toLowerCase().indexOf(m) >= 0 || String(w.caption).toLowerCase().indexOf(m) >= 0); }); " +
+                    "var hit = workspace.windowList().filter(function (w) { return w.normalWindow && (hits(w)); }); " +
                     "if (!hit.length) throw 'no window matches \"' + A.match + '\"'; var names = hit.map(function (w) { return String(w.caption); }); " +
                     "hit.forEach(function (w) { w.closeWindow(); }); result = {closed: names.length, windows: names};", a) },
             "minimize" to act { a -> if (isWindows) winWindow("minimize", a) else kwin("var w = pick(); w.minimized = A.on !== false; result = info(w);", a) },
@@ -654,17 +655,24 @@ private val KWIN_PRELUDE = """
 function info(w) { return {id: String(w.internalId), app: String(w.resourceClass), title: String(w.caption),
   desktops: w.desktops.map(function (d) { return workspace.desktops.indexOf(d) + 1; }), active: w === workspace.activeWindow,
   minimized: w.minimized, x: w.frameGeometry.x, y: w.frameGeometry.y, width: w.frameGeometry.width, height: w.frameGeometry.height}; }
+// Forgiving window names (owner: case, spaces, symbols, accents, "&" / "and" don't matter): A.mk is the match run through
+// jav.dcm.SearchText.key on the Kotlin side; jk() does the same to a window's class and title.
+function jk(s) { s = String(s); try { s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+  return s.toLowerCase().split(/[^a-z0-9\u00c0-\u024f\u0370-\uffff]+/).filter(function (w) { return w && w != 'and'; }).join(''); }
+function hits(w) { var k = String(A.mk || ''); return k.length > 0 && (jk(w.resourceClass).indexOf(k) >= 0 || jk(w.caption).indexOf(k) >= 0); }
 function pick() {
   var all = workspace.windowList().filter(function (w) { return w.normalWindow; });
   if (A.id) { var byId = all.filter(function (w) { return String(w.internalId) === A.id; }); if (byId.length) return byId[0]; throw 'no window ' + A.id; }
   var m = String(A.match || '').toLowerCase(); if (!m) throw 'give "match" (app or title text) or "id"';
-  var hit = all.filter(function (w) { return String(w.resourceClass).toLowerCase().indexOf(m) >= 0 || String(w.caption).toLowerCase().indexOf(m) >= 0; });
+  var hit = all.filter(function (w) { return hits(w); });
   if (!hit.length) throw 'no window matches "' + A.match + '"';
   return hit[0];
 }
 """
 
-private suspend fun kwin(body: String, args: JsonObject): JsonObject {
+private suspend fun kwin(body: String, args0: JsonObject): JsonObject {
+    val args = (args0["match"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+        ?.let { JsonObject(args0 + ("mk" to kotlinx.serialization.json.JsonPrimitive(jav.dcm.SearchText.key(it)))) } ?: args0
     val marker = "JAVDCM" + java.util.UUID.randomUUID().toString().replace("-", "")
     val js = "var A = $args; var result = null;\n$KWIN_PRELUDE\ntry { $body print('$marker' + JSON.stringify({ok: true, data: result})); }\n" +
         "catch (e) { print('$marker' + JSON.stringify({ok: false, error: String(e)})); }\n"
@@ -792,10 +800,14 @@ private suspend fun launchByName(name: String): JsonObject {
         return result("started" to name)
     }
     val entries = withContext(Dispatchers.IO) { desktopEntries() }
-    val pick = entries.firstOrNull { it.name.lowercase() == want }
-        ?: entries.firstOrNull { it.id.lowercase().substringAfterLast('.') == want }
-        ?: entries.filter { it.name.lowercase().startsWith(want) }.minByOrNull { it.name.length }
-        ?: entries.filter { it.name.lowercase().contains(want) || it.id.lowercase().contains(want) }.minByOrNull { it.name.length }
+    // Forgiving names (owner: case, spaces, symbols, accents, "&" / "and" don't matter): "libre office writer" = LibreOffice Writer.
+    val k = jav.dcm.SearchText.key(name)
+    fun key(l: String) = jav.dcm.SearchText.key(l)
+    val pick = entries.firstOrNull { key(it.name) == k }
+        ?: entries.firstOrNull { key(it.id.substringAfterLast('.')) == k }
+        ?: entries.filter { k.isNotEmpty() && key(it.name).startsWith(k) }.minByOrNull { it.name.length }
+        ?: entries.filter { k.isNotEmpty() && (key(it.name).contains(k) || key(it.id).contains(k)) }.minByOrNull { it.name.length }
+        ?: entries.filter { e -> jav.dcm.SearchText.words(name).let { w -> w.isNotEmpty() && w.all { it in key(e.name) } } }.minByOrNull { it.name.length }
     if (pick != null) {
         execOk("gio", "launch", pick.file.absolutePath)
         return result("started" to pick.name, "app" to pick.id)

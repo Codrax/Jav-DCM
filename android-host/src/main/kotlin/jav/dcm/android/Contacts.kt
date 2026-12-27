@@ -6,9 +6,14 @@ import android.content.Context
 import android.provider.ContactsContract
 import android.provider.ContactsContract.CommonDataKinds.Email
 import android.provider.ContactsContract.CommonDataKinds.Event
+import android.provider.ContactsContract.CommonDataKinds.Im
+import android.provider.ContactsContract.CommonDataKinds.Nickname
 import android.provider.ContactsContract.CommonDataKinds.Note
 import android.provider.ContactsContract.CommonDataKinds.Organization
 import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.ContactsContract.CommonDataKinds.Relation
+import android.provider.ContactsContract.CommonDataKinds.StructuredPostal
+import android.provider.ContactsContract.CommonDataKinds.Website
 import android.provider.ContactsContract.CommonDataKinds.StructuredName
 import android.provider.ContactsContract.Data
 import android.provider.ContactsContract.RawContacts
@@ -60,13 +65,14 @@ object PhoneContacts {
         return n.entries.sortedByDescending { it.value }.map { it.key to it.value }
     }
 
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.replace(Regex(" +"), " ").trim()
+    /** Names compared the forgiving way (owner: case, spaces, symbols, accents, "&" / "and" don't matter): jav.dcm.SearchText. */
+    private fun norm(s: String) = jav.dcm.SearchText.key(s)
     private fun given(s: String?) = s?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() !in setOf("all", "any") }
 
     private fun namedList(ctx: Context, n: String): Book {
         val all = lists(ctx).map { it.first }
         val w = norm(n)
-        if (w in setOf("phone", "this phone", "device", "local")) return all.firstOrNull { it.name == null } ?: Book(null, null)
+        if (w in setOf("phone", "thisphone", "device", "local")) return all.firstOrNull { it.name == null } ?: Book(null, null)
         return all.firstOrNull { norm(it.label) == w } ?: all.firstOrNull { norm(it.label).contains(w) }
             ?: all.firstOrNull { norm(it.type.orEmpty()).contains(w) }
             ?: throw ActionException("no contacts list called \"$n\" (lists: ${all.joinToString { it.label }})")
@@ -94,36 +100,97 @@ object PhoneContacts {
         return out
     }
 
-    /** mimetype → values of one contact's rows (all its raw contacts). */
-    private fun details(ctx: Context, contact: Long): Map<String, List<Pair<String, Int>>> {
-        val out = mutableMapOf<String, MutableList<Pair<String, Int>>>()
-        ctx.contentResolver.query(Data.CONTENT_URI, arrayOf(Data.MIMETYPE, Data.DATA1, Data.DATA2), "${Data.CONTACT_ID} = ?", arrayOf(contact.toString()), null)?.use { c ->
-            while (c.moveToNext()) { val v = c.getString(1)?.trim().orEmpty(); if (v.isNotEmpty()) out.getOrPut(c.getString(0)) { mutableListOf() } += v to (if (c.isNull(2)) 0 else c.getInt(2)) }
+    /** One data row: [v] = DATA1 (the number, address, name …), [type] = DATA2, [label] = DATA3 (a custom type's name), [d4] = DATA4 (job title). */
+    private data class Field(val v: String, val type: Int, val label: String?, val d4: String?)
+
+    /** mimetype → one contact's rows (all its raw contacts). */
+    private fun details(ctx: Context, contact: Long): Map<String, List<Field>> =
+        rows(ctx, Data.CONTENT_URI, "${Data.CONTACT_ID} = ?", arrayOf(contact.toString()))
+
+    private fun rows(ctx: Context, uri: android.net.Uri, where: String?, args: Array<String>?): Map<String, List<Field>> {
+        val out = mutableMapOf<String, MutableList<Field>>()
+        ctx.contentResolver.query(uri, arrayOf(Data.MIMETYPE, Data.DATA1, Data.DATA2, Data.DATA3, Data.DATA4), where, args, null)?.use { c ->
+            while (c.moveToNext()) {
+                val v = c.getString(1)?.trim().orEmpty()
+                if (v.isNotEmpty()) out.getOrPut(c.getString(0) ?: continue) { mutableListOf() } +=
+                    Field(v, if (c.isNull(2)) 0 else c.getInt(2), c.getString(3)?.trim()?.takeIf { it.isNotEmpty() }, c.getString(4)?.trim()?.takeIf { it.isNotEmpty() })
+            }
         }
         return out
     }
 
+    /**
+     * Everything a contact holds (owner: "info like email, multiple phones, birthdays, relations between each other and
+     * such"): phones and emails with their labels, company and job title, nickname, birthday and other dates, addresses,
+     * relations ("mother: Maria Pop"), websites, chat handles, notes. Empty fields are left out.
+     */
     private fun Person.map(ctx: Context): Map<String, Any?> = buildMap {
         val d = details(ctx, id)
+        fun list(key: String, mime: String, f: (Field) -> String?) =
+            d[mime]?.mapNotNull(f)?.distinct()?.takeIf { it.isNotEmpty() }?.let { put(key, it) }
         put("name", name)
-        d[Phone.CONTENT_ITEM_TYPE]?.distinctBy { digits(it.first) }?.map { (n, t) -> "$n (${phoneType(t)})" }?.let { put("phones", it) }
-        d[Email.CONTENT_ITEM_TYPE]?.map { it.first }?.distinct()?.let { put("emails", it) }
-        d[Organization.CONTENT_ITEM_TYPE]?.firstOrNull()?.let { put("organization", it.first) }
-        d[Event.CONTENT_ITEM_TYPE]?.firstOrNull { it.second == Event.TYPE_BIRTHDAY }?.let { put("birthday", it.first) }
-        d[Note.CONTENT_ITEM_TYPE]?.firstOrNull()?.let { put("notes", it.first.take(300)) }
+        d[Nickname.CONTENT_ITEM_TYPE]?.firstOrNull()?.let { put("nickname", it.v) }
+        d[Phone.CONTENT_ITEM_TYPE]?.distinctBy { digits(it.v) }?.map { "${it.v} (${phoneType(it)})" }?.let { put("phones", it) }
+        list("emails", Email.CONTENT_ITEM_TYPE) { f -> emailType(f)?.let { "${f.v} ($it)" } ?: f.v }
+        d[Organization.CONTENT_ITEM_TYPE]?.firstOrNull()?.let { o -> put("organization", o.v); o.d4?.let { put("job_title", it) } }
+            ?: d[Organization.CONTENT_ITEM_TYPE]?.firstNotNullOfOrNull { it.d4 }?.let { put("job_title", it) }
+        d[Event.CONTENT_ITEM_TYPE]?.firstOrNull { it.type == Event.TYPE_BIRTHDAY }?.let { put("birthday", it.v) }
+        list("dates", Event.CONTENT_ITEM_TYPE) { f -> if (f.type == Event.TYPE_BIRTHDAY) null else "${eventType(f)}: ${f.v}" }
+        list("addresses", StructuredPostal.CONTENT_ITEM_TYPE) { f -> "${postalType(f)}: ${f.v.replace('\n', ',').replace(Regex(",\\s*"), ", ")}" }
+        list("relations", Relation.CONTENT_ITEM_TYPE) { f -> "${relationType(f)}: ${f.v}" }
+        list("websites", Website.CONTENT_ITEM_TYPE) { it.v }
+        list("chat", Im.CONTENT_ITEM_TYPE) { it.v }
+        d[Note.CONTENT_ITEM_TYPE]?.firstOrNull()?.let { put("notes", it.v.take(300)) }
         put("lists", raws.map { it.second.label }.distinct())
     }
 
-    private fun phoneType(t: Int) = when (t) { Phone.TYPE_MOBILE -> "mobile"; Phone.TYPE_HOME -> "home"; Phone.TYPE_WORK -> "work"; else -> "other" }
+    private fun phoneType(f: Field) = when (f.type) {
+        Phone.TYPE_MOBILE -> "mobile"; Phone.TYPE_HOME -> "home"; Phone.TYPE_WORK -> "work"; Phone.TYPE_WORK_MOBILE -> "work mobile"
+        Phone.TYPE_MAIN -> "main"; Phone.TYPE_COMPANY_MAIN -> "company"; Phone.TYPE_FAX_WORK, Phone.TYPE_FAX_HOME, Phone.TYPE_OTHER_FAX -> "fax"
+        Phone.TYPE_PAGER, Phone.TYPE_WORK_PAGER -> "pager"; Phone.TYPE_CAR -> "car"; Phone.TYPE_ASSISTANT -> "assistant"
+        Phone.TYPE_CUSTOM -> f.label ?: "other"; else -> "other"
+    }
+    private fun emailType(f: Field) = when (f.type) {
+        Email.TYPE_HOME -> "home"; Email.TYPE_WORK -> "work"; Email.TYPE_MOBILE -> "mobile"; Email.TYPE_CUSTOM -> f.label; else -> null
+    }
+    private fun eventType(f: Field) = when (f.type) { Event.TYPE_ANNIVERSARY -> "anniversary"; Event.TYPE_CUSTOM -> f.label ?: "date"; else -> f.label ?: "date" }
+    private fun postalType(f: Field) = when (f.type) { StructuredPostal.TYPE_HOME -> "home"; StructuredPostal.TYPE_WORK -> "work"; StructuredPostal.TYPE_CUSTOM -> f.label ?: "other"; else -> "other" }
+    private fun relationType(f: Field) = when (f.type) {
+        Relation.TYPE_ASSISTANT -> "assistant"; Relation.TYPE_BROTHER -> "brother"; Relation.TYPE_CHILD -> "child"
+        Relation.TYPE_DOMESTIC_PARTNER -> "domestic partner"; Relation.TYPE_FATHER -> "father"; Relation.TYPE_FRIEND -> "friend"
+        Relation.TYPE_MANAGER -> "manager"; Relation.TYPE_MOTHER -> "mother"; Relation.TYPE_PARENT -> "parent"; Relation.TYPE_PARTNER -> "partner"
+        Relation.TYPE_REFERRED_BY -> "referred by"; Relation.TYPE_RELATIVE -> "relative"; Relation.TYPE_SISTER -> "sister"; Relation.TYPE_SPOUSE -> "spouse"
+        else -> f.label?.let { jav.dcm.Relations.label(it) } ?: "related"
+    }
+
+    /**
+     * The people [phrase] means when it's a relation ("my mom", "my wife", "boss"; null when it isn't one): the relations
+     * on the owner's own card (the phone's "Me" profile) that fit, else contacts whose nickname or name is that word ("Mom").
+     */
+    private fun byRelation(ctx: Context, phrase: String): List<Person>? {
+        if (jav.dcm.Relations.kinds(phrase) == null) return null
+        val all = people(ctx)
+        val mine = runCatching {
+            rows(ctx, android.net.Uri.withAppendedPath(ContactsContract.Profile.CONTENT_URI, ContactsContract.Contacts.Data.CONTENT_DIRECTORY), null, null)
+        }.getOrNull()?.get(Relation.CONTENT_ITEM_TYPE).orEmpty()
+            .filter { jav.dcm.Relations.fits(phrase, relationType(it)) || (it.label != null && jav.dcm.Relations.fits(phrase, it.label)) }
+        val named = mine.flatMap { r -> all.filter { jav.dcm.SearchText.same(it.name, r.v) }.ifEmpty { all.filter { jav.dcm.SearchText.matches(it.name, r.v) } } }
+        if (named.isNotEmpty()) return named.distinctBy { it.id }
+        val word = jav.dcm.SearchText.words(phrase).filter { it != "my" }.joinToString(" ")
+        return all.filter { p -> jav.dcm.SearchText.same(p.name, word) ||
+            details(ctx, p.id)[Nickname.CONTENT_ITEM_TYPE].orEmpty().any { jav.dcm.SearchText.same(it.v, word) || jav.dcm.Relations.fits(phrase, it.v) } }
+    }
+
+    /** Names of the people a relation phrase means ("my mom" → ["Maria Pop"]); null when [phrase] isn't a relation. */
+    fun relationNames(ctx: Context, phrase: String): List<String>? = byRelation(ctx, phrase)?.map { it.name }
     private fun digits(s: String) = s.filter { it.isDigit() || it == '+' }
     private fun many(s: String?) = s?.split(Regex("[,;]| and ")).orEmpty().map { it.trim() }.filter { it.isNotEmpty() && it.lowercase() != "none" }
 
     private fun matches(ctx: Context, p: Person, q: String): Boolean {
-        val words = norm(q).split(' ').filter { it.isNotEmpty() }
-        if (words.all { it in norm(p.name) }) return true
-        val d = details(ctx, p.id).values.flatten().joinToString(" ") { it.first }
+        if (jav.dcm.SearchText.matches(p.name, q)) return true
+        val d = details(ctx, p.id).values.flatten().joinToString(" ") { it.v + (it.d4?.let { t -> " $t" } ?: "") }
         val qd = digits(q)
-        return words.all { it in norm(d) } || (qd.length >= 4 && d.split(' ').any { digits(it).contains(qd) })
+        return jav.dcm.SearchText.matches(d, q) || (qd.length >= 4 && d.split(' ').any { digits(it).contains(qd) })
     }
 
     /** A contact by name (or a part of it): an exact name wins, else the only one that matches. */
@@ -132,7 +199,8 @@ object PhoneContacts {
         val all = people(ctx).filter { only == null || it.raws.any { r -> r.second == only } }
         val w = norm(who)
         val exact = all.filter { norm(it.name) == w }
-        val pool = exact.ifEmpty { all.filter { p -> w.split(' ').all { it in norm(p.name) } } }
+        val pool = exact.ifEmpty { byRelation(ctx, who)?.filter { r -> all.any { it.id == r.id } }.orEmpty() }
+            .ifEmpty { all.filter { p -> jav.dcm.SearchText.matches(p.name, who) } }
         return when {
             pool.isEmpty() -> throw ActionException("no contact called \"$who\"")
             pool.size > 1 && exact.size != 1 -> throw ActionException("several contacts match \"$who\": ${pool.take(6).joinToString { it.name }}. Which one?")
@@ -173,7 +241,9 @@ object PhoneContacts {
             val q = a.strOrNull("search")?.trim().orEmpty()
             val out = withContext(Dispatchers.IO) {
                 val only = given(a.strOrNull("list"))?.let { namedList(ctx, it) }
-                val hits = people(ctx).filter { (only == null || it.raws.any { r -> r.second == only }) && (q.isEmpty() || matches(ctx, it, q)) }
+                // "my mom", "my boss": the people the owner's own card names (else ones nicknamed so), before plain words.
+                val related = q.takeIf { it.isNotEmpty() }?.let { byRelation(ctx, it) }?.takeIf { it.isNotEmpty() }
+                val hits = (related ?: people(ctx).filter { q.isEmpty() || matches(ctx, it, q) }).filter { only == null || it.raws.any { r -> r.second == only } }
                 hits.size to hits.take(a.intOr("limit", if (q.isEmpty()) 30 else 15).coerceIn(1, 200)).map { it.map(ctx) }
             }
             result("contacts" to out.second, "total" to out.first)
@@ -207,8 +277,8 @@ object PhoneContacts {
                     if (has(key)) { p.raws.forEach { ops += deleteRows(it.first, mime) }; changed += "${key}s" }
                     many(a.strOrNull("remove_$key")).forEach { v ->
                         p.raws.forEach { r -> ops += deleteRows(r.first, mime, "$col = ?", v) }
-                        if (key == "phone") details(ctx, p.id)[mime].orEmpty().filter { digits(it.first) == digits(v) && it.first != v }
-                            .forEach { (n, _) -> p.raws.forEach { r -> ops += deleteRows(r.first, mime, "$col = ?", n) } }
+                        if (key == "phone") details(ctx, p.id)[mime].orEmpty().filter { digits(it.v) == digits(v) && it.v != v }
+                            .forEach { f -> p.raws.forEach { r -> ops += deleteRows(r.first, mime, "$col = ?", f.v) } }
                         changed += "removed $v"
                     }
                 }

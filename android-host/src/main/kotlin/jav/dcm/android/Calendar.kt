@@ -54,7 +54,8 @@ object PhoneCalendar {
     }
     fun writableCalendars(ctx: Context) = calendars(ctx).filter { it.writable }
 
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.replace(Regex(" +"), " ").trim()
+    /** Names compared the forgiving way (owner: case, spaces, symbols, accents, "&" / "and" don't matter): jav.dcm.SearchText. */
+    private fun norm(s: String) = jav.dcm.SearchText.key(s)
     private fun given(s: String?) = s?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() !in setOf("none", "all", "any") }
 
     private fun namedCalendar(ctx: Context, n: String, writable: Boolean): Cal {
@@ -130,9 +131,7 @@ object PhoneCalendar {
     }
 
     private fun matches(e: Ev, q: String): Boolean {
-        val words = norm(q).split(' ').filter { it.isNotEmpty() }
-        val hay = norm(e.title + " " + (e.location ?: "") + " " + (e.notes ?: ""))
-        return words.all { it in hay }
+        return jav.dcm.SearchText.matches(e.title + " " + (e.location ?: "") + " " + (e.notes ?: ""), q)
     }
 
     /** An event by its title (or a part of it) or id: the next one from now, else the latest past one (a year each way). */

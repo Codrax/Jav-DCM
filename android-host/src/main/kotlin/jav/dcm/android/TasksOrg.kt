@@ -186,12 +186,11 @@ object TasksOrg {
         return rows
     }
 
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() || it == ' ' }.replace(Regex(" +"), " ").trim()
+    /** Names compared the forgiving way (owner: case, spaces, symbols, accents, "&" / "and" don't matter): jav.dcm.SearchText. */
+    private fun norm(s: String) = jav.dcm.SearchText.key(s)
 
     private fun matches(r: Row, q: String): Boolean {
-        val words = norm(q).split(' ').filter { it.isNotEmpty() }
-        val hay = norm(r.title + " " + (r.notes ?: ""))
-        return words.all { it in hay }
+        return jav.dcm.SearchText.matches(r.title + " " + (r.notes ?: ""), q)
     }
 
     private fun Row.map() = buildMap<String, Any?> {

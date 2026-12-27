@@ -154,7 +154,7 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     val apps = withContext(Dispatchers.IO) {
                         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
                             .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-                            .filter { q == null || it.first.lowercase().contains(q) || it.second.contains(q) }
+                            .filter { q == null || jav.dcm.SearchText.matches(it.first, q) || it.second.contains(q) }
                             .distinctBy { it.second }.sortedBy { it.first.lowercase() }
                     }
                     result("apps" to apps.map { mapOf("label" to it.first, "package" to it.second) })
@@ -404,12 +404,15 @@ private suspend fun Context.packageForName(name: String): String = withContext(D
         .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }.distinctBy { it.second }
     // Every word said found in the label or the package: "YouTube Music" is labelled "YT Music", but its package is
     // …youtube.music (and plain YouTube's has no "music").
-    val words = want.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 2 && it != "app" }
-    (apps.firstOrNull { it.first.lowercase() == want }
-        ?: apps.filter { it.first.lowercase().startsWith(want) }.minByOrNull { it.first.length }
-        ?: apps.filter { (l, pk) -> words.isNotEmpty() && words.all { w -> l.lowercase().contains(w) || pk.lowercase().contains(w) } }
+    // Forgiving names (owner: case, spaces, symbols, accents, "&" / "and" don't matter): "whats app" = WhatsApp.
+    val words = jav.dcm.SearchText.words(name).filter { it.length >= 2 && it != "app" }
+    val k = jav.dcm.SearchText.key(name)
+    fun key(l: String) = jav.dcm.SearchText.key(l)
+    (apps.firstOrNull { key(it.first) == k }
+        ?: apps.filter { k.isNotEmpty() && key(it.first).startsWith(k) }.minByOrNull { it.first.length }
+        ?: apps.filter { (l, pk) -> words.isNotEmpty() && words.all { w -> key(l).contains(w) || pk.lowercase().contains(w) } }
             .minByOrNull { it.first.length + it.second.length }
-        ?: apps.filter { it.first.lowercase().contains(want) || it.second.lowercase().contains(want) }.minByOrNull { it.first.length })
+        ?: apps.filter { k.isNotEmpty() && (key(it.first).contains(k) || key(it.second).contains(k)) }.minByOrNull { it.first.length })
         ?.second
         ?: throw ActionException("no app called \"$name\" on this phone" +
             apps.filter { a -> want.length >= 3 && a.first.lowercase().contains(want.take(3)) }.map { it.first }.take(5)
@@ -422,15 +425,17 @@ private suspend fun Context.resolveContact(who: String): Pair<String, String> = 
     if (w.count { it.isDigit() } >= 3 && w.all { it.isDigit() || it in "+-() .#*" }) return@withContext w to w
     if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
         throw ActionException("can't look up \"$w\": contacts access is off (turn on Contacts)")
-    val P = ContactsContract.CommonDataKinds.Phone::class.java
-    val rows = mutableListOf<Triple<String, String, Int>>()
+    val all = mutableListOf<Triple<String, String, Int>>()
     contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
         arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.TYPE),
-        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?", arrayOf("%$w%"), null,
-    )?.use { c -> while (c.moveToNext()) rows += Triple(c.getString(0) ?: "", c.getString(1) ?: "", c.getInt(2)) }
+        null, null, null,
+    )?.use { c -> while (c.moveToNext()) all += Triple(c.getString(0) ?: "", c.getString(1) ?: "", c.getInt(2)) }
+    // "call my mom": the people the owner's card names that way (or nicknamed so); else names, the forgiving way.
+    val related = PhoneContacts.relationNames(this@resolveContact, w).orEmpty()
+    val rows = all.filter { r -> related.any { it == r.first } }.ifEmpty { all.filter { jav.dcm.SearchText.matches(it.first, w) } }
     if (rows.isEmpty()) throw ActionException("no contact called \"$w\"")
-    val exact = rows.filter { it.first.equals(w, ignoreCase = true) }
-        .ifEmpty { rows.filter { it.first.split(' ').any { part -> part.equals(w, ignoreCase = true) } } }
+    val exact = rows.filter { jav.dcm.SearchText.same(it.first, w) }
+        .ifEmpty { rows.filter { jav.dcm.SearchText.words(it.first).contains(jav.dcm.SearchText.key(w)) } }
     val pool = exact.ifEmpty { rows }
     val names = pool.map { it.first }.distinct()
     if (names.size > 1) throw ActionException("several contacts match \"$w\": ${names.take(6).joinToString()}. Which one?")

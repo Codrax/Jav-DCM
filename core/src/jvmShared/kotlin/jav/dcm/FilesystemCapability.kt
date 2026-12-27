@@ -61,7 +61,8 @@ open class FilesystemCapability(
     private fun search(dir: File, query: String, limit: Int): Pair<List<File>, Boolean> {
         val q = query.trim().lowercase()
         val glob = if ('*' in q || '?' in q) Regex(q.map { c -> when (c) { '*' -> ".*"; '?' -> "."; else -> Regex.escape(c.toString()) } }.joinToString("")) else null
-        val words = q.split(Regex("[\\s_\\-]+")).filter { it.isNotEmpty() }.map { if (it.length > 3) it.removeSuffix("s") else it }
+        // Forgiving (owner: "all searches in general, even files"): case, spaces, symbols, accents and "&" / "and" don't matter.
+        val words = SearchText.words(query).map { if (it.length > 3) it.removeSuffix("s") else it }
         val skip = setOf("node_modules", "__pycache__", "build", ".git", ".gradle", ".cache", "cache", "Cache", ".local", "proc", "sys", "dev")
         val found = ArrayList<File>(); val queue = ArrayDeque(listOf(dir))
         val until = System.currentTimeMillis() + 8_000; var seen = 0; var cut = false
@@ -71,8 +72,7 @@ open class FilesystemCapability(
             val entries = d.listFiles() ?: continue
             for (f in entries) {
                 seen++
-                val n = f.name.lowercase()
-                val hit = if (glob != null) glob.matches(n) else words.isNotEmpty() && words.all { n.contains(it) }
+                val hit = if (glob != null) glob.matches(f.name.lowercase()) else words.isNotEmpty() && SearchText.key(f.name).let { n -> words.all { it in n } }
                 if (hit) found += f
                 if (f.isDirectory && !java.nio.file.Files.isSymbolicLink(f.toPath()) && !f.name.startsWith(".") && f.name !in skip) queue.addLast(f)
             }

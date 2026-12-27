@@ -160,3 +160,15 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   with `askThroughClient` and write the normal defaults, Ask included (owner: "the server side things can indeed have ASK,
   but the ask prompts will be done on the client device").
 
+- **Forgiving search** (owner, 2026-12-27: "and and & are the same thing, spaces don't matter, uppercase does not matter,
+  symbols can usually be ignored"; "same for contact names"; "all searches in general, even files"): `SearchText` (core
+  jvmShared): `words` (lowercase, no accents or symbols, "&" / "and" dropped, "RnD" = "R&D"), `key` (run together),
+  `matches(text, query)` (every word somewhere in the key: order and spaces don't matter), `same`, `contains`. Used by
+  filesystem.search (+ the old plural rule), phone calendar / contacts / Tasks.org, app names (launch.app on both, the
+  phone's app list), PC window matching (the KWin script's `jk()` mirrors it; `A.mk` = the match's key), and the server
+  modules (CalDAV, Matrix, workflow names; email turns the words into one IMAP key each). The brain has the same rule
+  (`searchKey`, commonMain + an actual for the accents). Windows' window script doesn't have it yet.
+- **Contact details + relations** (owner, 2026-12-27): viewcontacts returns everything (labelled phones / emails, nickname, job
+  title, birthday + other dates, addresses, relations, websites, chat, notes). `Relations` (core jvmShared) maps relation
+  words ("my mom", "boss", "wife") to kinds; "my mom" = the phone's "Me" profile relations that fit, else a contact named or
+  nicknamed so (CardDAV: the card named by `me =` in caldav-accounts.conf). Used by viewcontacts, edit/delete, dial and SMS.
