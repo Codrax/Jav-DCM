@@ -16,6 +16,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
+import jav.dcm.Levels
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -99,7 +104,7 @@ fun DcmDebugScreen(
                     item { ConfigCard(engine) }
                     item { hostSettings() }
                     item { Text("Capabilities · on = the proxy may use it", style = MaterialTheme.typography.titleSmall) }
-                    items(caps, key = { it.id }) { CapRow(it) { on -> engine.setEnabled(it.id, on) } }
+                    items(caps, key = { it.id }) { CapRow(it, engine.canAsk) { key, level -> engine.setLevel(key, level) } }
                 },
                 logs = { items(log.asReversed().take(400)) { LogRow(it) } },
             )
@@ -167,22 +172,57 @@ private fun ConfigCard(engine: DcmEngine) {
     }
 }
 
+/**
+ * Disable / Ask / Enable, a dropdown like Javy's (owner: "replace the switch with a select dropdown"). Ask only where
+ * it can be used: a popup here, or the brain asking on the owner's screen (the email / Matrix / CalDAV … servers).
+ */
 @Composable
-private fun CapRow(c: CapabilityInfo, onToggle: (Boolean) -> Unit) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF23262E))) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(c.title, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.width(8.dp))
-                    Text(c.id, fontSize = 11.sp, color = Color.Gray, fontFamily = FontFamily.Monospace)
-                    if (c.admin) { Spacer(Modifier.width(6.dp)); Text("ADMIN", fontSize = 10.sp, color = Warn, fontWeight = FontWeight.Bold) }
-                }
-                Text(c.description, fontSize = 12.sp, color = Color.LightGray)
-                if (!c.available) Text("unavailable: ${c.reason}", fontSize = 12.sp, color = Warn)
-                else if (c.actions.isNotEmpty()) Text(c.actions.joinToString(" · "), fontSize = 10.sp, color = Color.Gray, fontFamily = FontFamily.Monospace)
+private fun LevelMenu(level: String, canAsk: Boolean, small: Boolean = false, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val names = mapOf(Levels.OFF to "Disable", Levels.ASK to "Ask", Levels.ON to "Enable")
+    val color = when (level) { Levels.ON -> Ok; Levels.ASK -> Warn; else -> Color.Gray }
+    Box {
+        OutlinedButton(onClick = { open = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = if (small) 0.dp else 4.dp),
+            modifier = if (small) Modifier.height(28.dp) else Modifier) {
+            Text((names[level] ?: level) + " ▾", color = color, fontSize = if (small) 11.sp else 13.sp)
+        }
+        DropdownMenu(open, { open = false }) {
+            listOfNotNull(Levels.OFF, Levels.ASK.takeIf { canAsk || level == Levels.ASK }, Levels.ON).forEach { l ->
+                DropdownMenuItem(text = { Text(names.getValue(l), fontWeight = if (l == level) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { open = false; if (l != level) onPick(l) })
             }
-            Switch(c.enabled, onToggle)
+        }
+    }
+}
+
+@Composable
+private fun CapRow(c: CapabilityInfo, canAsk: Boolean, onLevel: (String, String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF23262E))) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(c.title, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.width(8.dp))
+                        Text(c.id, fontSize = 11.sp, color = Color.Gray, fontFamily = FontFamily.Monospace)
+                        if (c.admin) { Spacer(Modifier.width(6.dp)); Text("ADMIN", fontSize = 10.sp, color = Warn, fontWeight = FontWeight.Bold) }
+                    }
+                    Text(c.description, fontSize = 12.sp, color = Color.LightGray)
+                    if (!c.available) Text("unavailable: ${c.reason}", fontSize = 12.sp, color = Warn)
+                    else if (c.actionLevels.isNotEmpty()) TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) {
+                        Text((if (expanded) "▴ " else "▾ ") + "${c.actionLevels.size} actions", fontSize = 11.sp, color = Color.Gray)
+                    }
+                }
+                LevelMenu(c.level, canAsk) { onLevel(c.id, it) }
+            }
+            // Each action's own level, never above its capability's (DcmConfig.actionLevel).
+            if (expanded) c.actionLevels.forEach { (key, level) ->
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(key, Modifier.weight(1f), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = if (level == Levels.OFF) Color.Gray else Color.White)
+                    LevelMenu(level, canAsk, small = true) { onLevel(key, it) }
+                }
+            }
         }
     }
 }

@@ -166,7 +166,8 @@ class DcmEngine(
      * shows that, and on the owner's OK sends it again with `_confirmed`.
      */
     @Volatile var askThroughClient = false
-    private val canAsk get() = confirm != null || askThroughClient
+    /** "ask" can be used here: a popup on this device, or the brain asks on the owner's screen (screenless servers). */
+    val canAsk get() = confirm != null || askThroughClient
 
     /** Tell the proxy (and the UI) the capability list changed. */
     /** Notifications waiting for the proxy link (sent as soon as it's up; the newest 200 kept). */

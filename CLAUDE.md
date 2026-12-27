@@ -154,4 +154,9 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
 - **Notifications** (owner: the proxy's notification bucket): `DcmEngine.notify(source, title, text, key)` sends a
   `notification` event on the link (queued, newest 200, while it's down). `NotifySettings` reads a module's `[notifications]`
   section (enabled, every); `DcmConfigFile.save(extra = …)` keeps such a section when the conf is rewritten.
+- **Debug UI levels** (owner: "replace the switch with a select dropdown like for the main Javy app"): each capability has a
+  Disable / Ask / Enable dropdown, and its actions (tap "N actions") one each. Ask is offered where it works
+  (`DcmEngine.canAsk`: a popup, or `askThroughClient`). Server modules (email, Matrix, CalDAV, knowledge, workflows) all run
+  with `askThroughClient` and write the normal defaults, Ask included (owner: "the server side things can indeed have ASK,
+  but the ask prompts will be done on the client device").
 
