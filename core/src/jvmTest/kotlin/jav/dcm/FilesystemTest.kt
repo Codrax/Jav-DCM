@@ -157,5 +157,20 @@ class DefaultsNotPinnedTest {
         DcmConfigFile.save(f, back.copy(levels = mapOf("poweroff" to "on")), listOf(power), ask = false)
         assertEquals(Levels.ON, DcmConfigFile.load(f, "h").first.level(power))
     }
+
+    @Test fun everyActionIsListed() {
+        val noop: Action = { it }
+        val mail = object : Capability("email", "Email", "") {
+            override val actions = mapOf("read" to noop, "send" to noop)
+        }
+        val f = java.io.File.createTempFile("dcm", ".conf").apply { deleteOnExit() }
+        val c = DcmConfig(uuid = "a0841223-c22e-4620-9e10-73c45db472e9", name = "n", key = "kkkkkkkkkkkkkkkkkkkk", levels = mapOf("email" to "on"))
+        DcmConfigFile.save(f, c, listOf(mail), ask = true)
+        val t = f.readText()
+        assert("email=on" in t && "#email.read=on" in t && "#email.send=off" in t) { t }
+        DcmConfigFile.save(f, c.copy(levels = c.levels + ("email.send" to "ask")), listOf(mail), ask = true)
+        assert("\nemail.send=ask" in f.readText()) { f.readText() }
+        assertEquals(Levels.ASK, DcmConfigFile.load(f, "h").first.actionLevel(mail, "send"))
+    }
 }
 

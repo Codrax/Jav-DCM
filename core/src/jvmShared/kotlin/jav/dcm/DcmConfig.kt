@@ -177,8 +177,9 @@ object DcmConfigFile {
             appendLine("listen_host=${c.listenHost}")
             appendLine("listen_port=${c.listenPort}")
             appendLine()
-            appendLine("# What the proxy may make this device do: off, ask (a popup on this device first) or on.")
+            appendLine("# What the proxy may make this device do: off, ask (the owner confirms on a screen first) or on.")
             appendLine("# A capability (filesystem=on) or one action (filesystem.delete=ask); an action is never above its capability.")
+            appendLine("# Lines starting with # are the defaults: remove the # and change the value to set one.")
             appendLine("[levels]")
             for (cap in all) {
                 appendLine("# ${cap.title}: ${cap.description}")
@@ -186,10 +187,11 @@ object DcmConfigFile {
                 appendLine((if (set) "" else "#") + "${cap.id}=${c.level(cap, ask)}")
                 for (verb in cap.actions.keys.sorted()) {
                     val k = "${cap.id}.$verb"
-                    // What the owner set. Without a popup the Ask defaults are off: shown commented (#filesystem.delete=off)
-                    // so the owner sees what to switch on; "ask" is never written for a host that can't ask.
+                    // What the owner set; every other action commented with its default (owner: "should it not have
+                    // email.send, …"), so all of them can be seen and switched. Without a popup the Ask defaults show as
+                    // off (#filesystem.delete=off): "ask" is never written for a host that can't ask.
                     c.levels[k]?.let { appendLine("$k=${Levels.norm(it)}") }
-                        ?: if (!ask && Levels.DEFAULTS[k] == Levels.ASK) appendLine("#$k=off") else Unit
+                        ?: appendLine("#$k=${Levels.DEFAULTS[k]?.let { d -> if (!ask && d == Levels.ASK) Levels.OFF else d } ?: Levels.ON}")
                 }
             }
         })
