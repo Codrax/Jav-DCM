@@ -130,8 +130,10 @@ open class FilesystemCapability(
             val f = inHome(path(a.str("path")))
             if (f.isDirectory) throw ActionException("$f is a folder: give a file name in it")
             if (f.exists()) throw ActionException("already exists: $f")
+            val bytes = a.strOrNull("base64")?.let { runCatching { it.unb64() }.getOrElse { throw ActionException("base64: not valid") } }
             val text = a.strOrNull("text") ?: ""
-            withContext(Dispatchers.IO) { f.parentFile?.mkdirs(); f.writeText(if (text.isEmpty() || text.endsWith("\n")) text else text + "\n") }
+            // base64 (owner: saving an email's attachments): any file, written as it is.
+            withContext(Dispatchers.IO) { f.parentFile?.mkdirs(); if (bytes != null) f.writeBytes(bytes) else f.writeText(if (text.isEmpty() || text.endsWith("\n")) text else text + "\n") }
             result("path" to f.path, "size" to f.length())
         },
         // Adds text at the end of an existing text file (the brain may call this one; owner: "add something to the file"):
