@@ -380,20 +380,49 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     sms.sendMultipartTextMessage(number, null, parts, null, null)
                     result("sent" to true, "to" to name, "number" to number, "parts" to parts.size)
                 },
+                // Owner: "I received a 2FA code, give it to me": newest first, with the contact's name, the time in words
+                // and any one-time code found in it. from: a name or number; search: words in the text; minutes: only that recent.
                 "list" to act { a ->
                     val rows = mutableListOf<Map<String, Any?>>()
+                    val from = a.strOrNull("from")?.trim()?.takeIf { it.isNotEmpty() && it.lowercase() != "any" }
+                    val search = a.strOrNull("search")?.trim()?.takeIf { it.isNotEmpty() }
+                    val minutes = a.intOr("minutes", 0)
+                    val limit = a.intOr("limit", 10).coerceIn(1, 50)
+                    val since = if (minutes > 0) System.currentTimeMillis() - minutes * 60_000L else 0L
+                    val names = HashMap<String, String?>()
+                    fun nameOf(number: String) = names.getOrPut(number) { runCatching {
+                        ctx.contentResolver.query(Uri.withAppendedPath(android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)),
+                            arrayOf(android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    }.getOrNull() }
+                    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
                     withContext(Dispatchers.IO) {
-                        ctx.contentResolver.query(Uri.parse("content://sms/" + (a.strOrNull("box") ?: "inbox")),
-                            arrayOf("address", "body", "date", "read"), null, null, "date DESC")?.use { c ->
-                            while (c.moveToNext() && rows.size < a.intOr("limit", 20))
-                                rows += mapOf("from" to c.getString(0), "text" to c.getString(1), "date" to c.getLong(2), "read" to (c.getInt(3) == 1))
+                        ctx.contentResolver.query(Uri.parse("content://sms/" + (a.strOrNull("box")?.trim()?.ifEmpty { null } ?: "inbox")),
+                            arrayOf("address", "body", "date", "read"), if (since > 0) "date >= ?" else null, if (since > 0) arrayOf(since.toString()) else null, "date DESC")?.use { c ->
+                            while (c.moveToNext() && rows.size < limit) {
+                                val number = c.getString(0).orEmpty(); val body = c.getString(1).orEmpty(); val at = c.getLong(2)
+                                val who = nameOf(number)
+                                if (from != null && !(jav.dcm.SearchText.matches(who ?: "", from) || number.filter(Char::isDigit).let { d -> d.isNotEmpty() && from.filter(Char::isDigit).let { f -> f.length >= 3 && d.endsWith(f.takeLast(9)) } } ||
+                                        jav.dcm.SearchText.matches(number, from))) continue
+                                if (search != null && !jav.dcm.SearchText.matches(body, search)) continue
+                                rows += buildMap {
+                                    put("from", if (who != null) "$who ($number)" else number); put("text", body)
+                                    put("at", fmt.format(java.util.Date(at))); put("ago", spokenAgo(System.currentTimeMillis() - at))
+                                    jav.dcm.OneTimeCode.find(body)?.let { put("code", it) }
+                                    if (c.getInt(3) == 0) put("unread", true)
+                                }
+                            }
                         }
                     }
-                    result("messages" to rows)
+                    result("messages" to rows, "count" to rows.size)
                 },
             )
         },
     )
+}
+
+private fun spokenAgo(ms: Long): String {
+    val m = ms / 60_000
+    return when { m < 1 -> "just now"; m < 60 -> "$m min ago"; m < 1440 -> "${m / 60} h ${m % 60} min ago"; else -> "${m / 1440} days ago" }
 }
 
 /** An installed launcher app by its name: exact, then starts-with, then contains (label or package). */

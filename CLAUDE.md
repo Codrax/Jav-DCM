@@ -173,3 +173,7 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   words ("my mom", "boss", "wife") to kinds; "my mom" = the phone's "Me" profile relations that fit, else a contact named or
   nicknamed so (CardDAV: the card named by `me =` in caldav-accounts.conf). Used by viewcontacts, edit/delete, dial and SMS.
 - `DcmHolder.extraCapabilities` (android-host): the host app's own capabilities, set before the engine is made (Javy: `voice`).
+- **SMS read** (owner: "I received a 2fa code, give it to me"): `android-message.list {from?, search?, minutes?, limit?}` gives the
+  contact's name with the number, "N min ago" and `code` (`OneTimeCode`, core jvmShared: the number after a code word, else a lone
+  5–8 digit one in a message about codes; years, amounts, phone numbers left alone; OneTimeCodeTest). SMS only: RCS chats aren't in
+  Android's SMS provider.
