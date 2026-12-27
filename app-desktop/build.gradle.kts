@@ -18,7 +18,7 @@ dependencies {
     implementation(libs.dbus.java.unixsocket)
 }
 
-val dcmVersion = "0.1.6"
+val dcmVersion = "0.1.7"
 
 compose.desktop {
     application {
