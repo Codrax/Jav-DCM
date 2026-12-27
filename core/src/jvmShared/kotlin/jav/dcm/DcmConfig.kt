@@ -103,7 +103,7 @@ object Levels {
     val DEFAULTS: Map<String, String> = mapOf(
         "filesystem.delete" to ASK, "filesystem.write" to ASK, "android.deletetask" to ASK, "calendar.deleteevent" to ASK,
         "contacts.createcontact" to ASK, "contacts.editcontact" to ASK, "contacts.deletecontact" to OFF,
-        // Sending for the owner (owner: "email.send (default no)", "message.send (default disabled)"); the brain also asks on screen.
+        // Sending for the owner (owner: "email.send (default no)", "message.send (default disabled)"); Ask = the brain's popup.
         "email.send" to OFF, "email.reply" to OFF, "message.send" to OFF, "tasks.deletetask" to ASK,
         "process.kill" to ASK, "process.end" to ASK,
         "process.run" to OFF, "terminal" to OFF, "terminal.run" to OFF,
