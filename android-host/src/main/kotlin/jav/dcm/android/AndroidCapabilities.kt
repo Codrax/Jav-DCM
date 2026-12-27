@@ -240,6 +240,32 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                 },
             )
         },
+        // Where the phone is (owner: "location (current location, if device offers capability)", "pizza places nearby"):
+        // a fresh fix from the fused / network / GPS provider (10 s), else the last known one. Only asked for, never kept.
+        object : AndroidCapability(ctx, "location", "Location", "Tell Jav where this phone is (for places nearby)",
+            permissions = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            private val lm get() = ctx.getSystemService(android.location.LocationManager::class.java)
+            override fun extraReason() = if (runCatching { lm.isLocationEnabled }.getOrDefault(true)) null else "location is off in the phone's settings"
+            override val actions = mapOf("get" to act { _ ->
+                val m = lm
+                val providers = listOf(if (Build.VERSION.SDK_INT >= 31) android.location.LocationManager.FUSED_PROVIDER else null,
+                    android.location.LocationManager.NETWORK_PROVIDER, android.location.LocationManager.GPS_PROVIDER)
+                    .filterNotNull().filter { runCatching { m.isProviderEnabled(it) }.getOrDefault(false) }
+                @android.annotation.SuppressLint("MissingPermission")
+                suspend fun fresh(p: String): android.location.Location? = if (Build.VERSION.SDK_INT < 30) null else kotlinx.coroutines.withTimeoutOrNull(10_000) {
+                    kotlinx.coroutines.suspendCancellableCoroutine { c ->
+                        val cancel = android.os.CancellationSignal()
+                        c.invokeOnCancellation { cancel.cancel() }
+                        m.getCurrentLocation(p, cancel, ctx.mainExecutor) { l -> if (c.isActive) c.resumeWith(Result.success(l)) }
+                    }
+                }
+                @android.annotation.SuppressLint("MissingPermission")
+                fun last() = providers.mapNotNull { runCatching { m.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+                val l = providers.firstNotNullOfOrNull { fresh(it) } ?: last() ?: throw ActionException("no location fix (is location on?)")
+                result("lat" to l.latitude, "lon" to l.longitude, "accuracy_m" to l.accuracy.toInt(),
+                    "age_s" to ((System.currentTimeMillis() - l.time) / 1000).coerceAtLeast(0))
+            })
+        },
         object : AndroidCapability(ctx, "torch", "Flashlight", "Turn the flashlight on or off") {
             private val cam = ctx.getSystemService(CameraManager::class.java)
             private val torchId get() = cam.cameraIdList.firstOrNull { cam.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }

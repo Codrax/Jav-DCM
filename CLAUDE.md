@@ -177,3 +177,5 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   contact's name with the number, "N min ago" and `code` (`OneTimeCode`, core jvmShared: the number after a code word, else a lone
   5–8 digit one in a message about codes; years, amounts, phone numbers left alone; OneTimeCodeTest). SMS only: RCS chats aren't in
   Android's SMS provider.
+- Android `location` capability (owner, 2026-12-27, for places nearby): `location.get` → lat, lon, accuracy_m, age_s (a fresh fix in
+  10 s, else the last known). email.delete / message.delete are OFF in Levels.DEFAULTS (owner: "no by default").

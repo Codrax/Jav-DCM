@@ -105,6 +105,8 @@ object Levels {
         "contacts.createcontact" to ASK, "contacts.editcontact" to ASK, "contacts.deletecontact" to OFF,
         // Sending for the owner (owner: "email.send (default no)", "message.send (default disabled)"); Ask = the brain's popup.
         "email.send" to OFF, "email.reply" to OFF, "message.send" to OFF, "tasks.deletetask" to ASK,
+        // Deleting mail and chat messages (owner, 2026-12-27: "make it no by default").
+        "email.delete" to OFF, "message.delete" to OFF,
         "process.kill" to ASK, "process.end" to ASK,
         "process.run" to OFF, "terminal" to OFF, "terminal.run" to OFF,
         "services.control" to ASK, "packages.install" to ASK, "packages.remove" to ASK, "packages.upgrade" to ASK,
