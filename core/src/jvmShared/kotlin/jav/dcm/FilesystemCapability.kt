@@ -17,6 +17,9 @@ open class FilesystemCapability(
             p == "~" -> home
             p.startsWith("~/") || p.startsWith("~\\") -> inHomeFolder(p.drop(2))
             p.startsWith("~") -> inHomeFolder(p.drop(1))   // "~Downloads": the brain dropped the slash
+            // "/home/codrut/sync" for ~/Sync (owner: a folder search failed on the case): the same forgiving match.
+            File(p).isAbsolute && !File(p).exists() && (p + "/").startsWith(home.path.trimEnd('/') + "/") ->
+                inHomeFolder(p.removePrefix(home.path.trimEnd('/')))
             else -> File(p)
         }
     }
@@ -28,11 +31,38 @@ open class FilesystemCapability(
     private fun inHomeFolder(rest: String): File {
         val parts = rest.split('/', '\\').filter { it.isNotEmpty() }
         if (parts.isEmpty()) return home
-        val first = parts[0]
-        fun key(n: String) = n.lowercase().removeSuffix("s")
-        val match = if (File(home, first).exists()) first
-            else home.listFiles()?.firstOrNull { it.isDirectory && key(it.name) == key(first) }?.name ?: first
-        return File(home, (listOf(match) + parts.drop(1)).joinToString(File.separator))
+        // Every part (owner: "sync" was ~/Sync): case, spaces, symbols and a plural "s" don't matter; an exact name wins.
+        fun key(n: String) = SearchText.key(n).removeSuffix("s")
+        var f = home
+        for (part in parts) {
+            val exact = File(f, part)
+            // Folders only: a file name to create or change is taken as written.
+            f = if (exact.exists()) exact else f.listFiles()?.firstOrNull { it.isDirectory && key(it.name) == key(part) } ?: exact
+        }
+        return f
+    }
+
+    /** A folder called [name] somewhere in home (the brain guessed where it is), nearest first; hidden folders skipped. */
+    private fun folderNamed(name: String): File? {
+        val want = SearchText.key(name).removeSuffix("s").ifEmpty { return null }
+        val queue = ArrayDeque(listOf(home to 0)); var seen = 0
+        while (queue.isNotEmpty() && seen < 50_000) {
+            val (d, depth) = queue.removeFirst()
+            for (c in d.listFiles()?.sortedBy { it.name } ?: continue) {
+                seen++
+                if (!c.isDirectory || c.name.startsWith(".") || java.nio.file.Files.isSymbolicLink(c.toPath())) continue
+                if (SearchText.key(c.name).removeSuffix("s") == want) return c
+                if (depth < 4) queue.addLast(c to depth + 1)
+            }
+        }
+        return null
+    }
+    /** [p] as a folder, else a folder of that name elsewhere in home: (folder, note). */
+    private fun folder(p: String): Pair<File, String?> {
+        val dir = path(p)
+        if (dir.isDirectory) return dir to null
+        val other = folderNamed(dir.name) ?: throw ActionException("no folder $dir")
+        return other to "there's no $dir: used ${other.path}"
     }
 
     /** A path the brain gave ("~/Downloads", "Downloads/x.iso"), inside home only (downloads use it too). */
@@ -83,8 +113,7 @@ open class FilesystemCapability(
     override val actions = mapOf(
         // query: words of the name or a pattern (*.pdf); path: where to look (default: home).
         "search" to act { a ->
-            val dir = path(a.strOrNull("path")?.takeIf { it.isNotBlank() } ?: "~")
-            if (!dir.isDirectory) throw ActionException("no folder $dir")
+            val (dir, moved) = withContext(Dispatchers.IO) { folder(a.strOrNull("path")?.takeIf { it.isNotBlank() } ?: "~") }
             val q = a.str("query")
             if (q.isBlank()) throw ActionException("query: what the file is called")
             val (hits, cut) = withContext(Dispatchers.IO) { search(dir, q, a.intOr("limit", 15)) }
@@ -94,12 +123,12 @@ open class FilesystemCapability(
                     mapOf("path" to f.absolutePath, "dir" to f.isDirectory, "size" to if (f.isFile) f.length() else null,
                         "modified" to java.time.Instant.ofEpochMilli(f.lastModified()).atZone(java.time.ZoneId.systemDefault()).format(day))
                 },
-                "note" to if (cut) "stopped early: a big folder; search a smaller one for more" else null)
+                "note" to listOfNotNull(moved, if (cut) "stopped early: a big folder; search a smaller one for more" else null).joinToString("; ").ifEmpty { null })
         },
         "list" to act { a ->
-            val dir = path(a.strOrNull("path") ?: "~")
+            val (dir, moved) = withContext(Dispatchers.IO) { folder(a.strOrNull("path") ?: "~") }
             val entries = withContext(Dispatchers.IO) { dir.listFiles() } ?: throw ActionException("can't list $dir")
-            result("path" to dir.absolutePath, "entries" to entries.sortedBy { it.name.lowercase() }.take(a.intOr("limit", 1000)).map {
+            result("path" to dir.absolutePath, "note" to moved, "entries" to entries.sortedBy { it.name.lowercase() }.take(a.intOr("limit", 1000)).map {
                 mapOf("name" to it.name, "dir" to it.isDirectory, "size" to it.length(), "modified" to it.lastModified())
             })
         },

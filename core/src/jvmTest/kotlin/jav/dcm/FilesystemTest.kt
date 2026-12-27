@@ -172,5 +172,24 @@ class DefaultsNotPinnedTest {
         assert("\nemail.send=ask" in f.readText()) { f.readText() }
         assertEquals(Levels.ASK, DcmConfigFile.load(f, "h").first.actionLevel(mail, "send"))
     }
-}
 
+    // Owner: "find my CV, it should be somewhere in the sync folder": the brain asked for /home/…/sync, the folder is ~/Sync
+    // ("no folder"), and it searched the whole home instead.
+    @Test fun foldersMatchLooselyAndAreFoundByName() = runBlocking {
+        fun args(vararg p: Pair<String, String>) = JsonObject(p.associate { it.first to JsonPrimitive(it.second) })
+        val home = Files.createTempDirectory("jav-home").toFile()
+        val fs = FilesystemCapability(home)
+        val search = fs.actions.getValue("search")
+        File(home, "Sync/Work").mkdirs(); File(home, "Sync/Work/Codrut CV.pdf").writeText("x")
+        File(home, "Repositories/old").mkdirs(); File(home, "Repositories/old/Lab_CV.pdf").writeText("x")
+        val r = search(args("query" to "CV", "path" to "${home.path}/sync"))
+        assertEquals(File(home, "Sync").canonicalPath, File(r["searched"]!!.jsonPrimitive.content).canonicalPath)
+        assertEquals(1, r["found"]!!.jsonPrimitive.content.toInt())
+        // Not where the brain guessed: the folder of that name elsewhere in home.
+        val w = search(args("query" to "CV", "path" to "~/Documents/work"))
+        assertEquals(File(home, "Sync/Work").canonicalPath, File(w["searched"]!!.jsonPrimitive.content).canonicalPath)
+        assertTrue(w["note"]!!.jsonPrimitive.content.contains("used"))
+        assertFailsWith<ActionException> { search(args("query" to "CV", "path" to "~/Nowhere")) }
+        home.deleteRecursively(); Unit
+    }
+}
