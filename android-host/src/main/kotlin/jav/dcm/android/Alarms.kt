@@ -340,3 +340,78 @@ class AlarmLater : android.content.BroadcastReceiver() {
         }
     }
 }
+
+/**
+ * Timers in the clock app (owner: "start timer/stopwatch too"): SET_TIMER with EXTRA_SKIP_UI. Other apps can't read the clock's
+ * timers, so viewtimers lists the ones Jav set (prefs "dcm_alarms" "timers"; stale if changed in the clock app). Android lets
+ * other apps stop only a ringing timer (DISMISS_TIMER): for a running one stoptimer opens the clock's timers (SHOW_TIMERS).
+ */
+object PhoneTimers {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("dcm_alarms", Context.MODE_PRIVATE)
+    private class T(val endsAt: Long, val label: String, val lengthSec: Long)
+
+    private fun mine(ctx: Context): List<T> = runCatching {
+        (Json.parseToJsonElement(prefs(ctx).getString("timers", "[]")!!) as JsonArray).map { e ->
+            val o = e as JsonObject
+            T(o["endsAt"]!!.jsonPrimitive.content.toLong(), o["label"]?.jsonPrimitive?.content.orEmpty(), o["lengthSec"]!!.jsonPrimitive.content.toLong())
+        }
+    }.getOrDefault(emptyList())
+
+    /** Kept until 10 minutes after they rang (a ringing one can still be stopped). */
+    private fun save(ctx: Context, list: List<T>) {
+        val now = System.currentTimeMillis()
+        prefs(ctx).edit().putString("timers", JsonArray(list.filter { it.endsAt > now - 600_000 }.sortedBy { it.endsAt }.map { t ->
+            JsonObject(mapOf("endsAt" to JsonPrimitive(t.endsAt), "label" to JsonPrimitive(t.label), "lengthSec" to JsonPrimitive(t.lengthSec)))
+        }).toString()).apply()
+    }
+
+    private fun info(t: T, now: Long) = mapOf("label" to t.label.ifBlank { null }, "length" to jav.dcm.Lengths.text(t.lengthSec * 1000),
+        "left" to if (t.endsAt > now) jav.dcm.Lengths.text(t.endsAt - now) else "done",
+        "endsAt" to Instant.ofEpochMilli(t.endsAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm:ss")))
+
+    fun unavailable(ctx: Context, verb: String): String? = when (verb) {
+        "settimer" -> if (PhoneAlarms.handler(ctx, AlarmClock.ACTION_SET_TIMER) != null) null else "the clock app doesn't take timers from other apps"
+        "stoptimer" -> if (PhoneAlarms.handler(ctx, AlarmClock.ACTION_DISMISS_TIMER) != null || PhoneAlarms.handler(ctx, AlarmClock.ACTION_SHOW_TIMERS) != null) null
+            else "the clock app doesn't let other apps stop timers"
+        else -> null
+    }
+
+    fun actions(ctx: Context) = mapOf(
+        "settimer" to act { a ->
+            val sec = jav.dcm.Lengths.parse(a.strOrNull("length") ?: throw ActionException("missing \"length\", like 10 minutes"))
+            val label = a.strOrNull("label")?.trim().orEmpty()
+            val i = Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, sec.toInt()).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            var am = "-a ${AlarmClock.ACTION_SET_TIMER} --ei ${AlarmClock.EXTRA_LENGTH} $sec --ez ${AlarmClock.EXTRA_SKIP_UI} true"
+            if (label.isNotBlank()) { i.putExtra(AlarmClock.EXTRA_MESSAGE, label); am += " --es ${AlarmClock.EXTRA_MESSAGE} ${shellQuote(label)}" }
+            val r = ctx.openActivity(i, am, "Start a ${jav.dcm.Lengths.text(sec * 1000)} timer")
+            val now = System.currentTimeMillis()
+            val t = T(now + sec * 1000, label, sec)
+            save(ctx, mine(ctx) + t)
+            result(*(info(t, now) + ("note" to r["via"].takeIf { r["opened"] == false })).toList().toTypedArray())
+        },
+        "viewtimers" to act { _ ->
+            val now = System.currentTimeMillis()
+            result("timers" to mine(ctx).map { info(it, now) }, "note" to "only the timers Jav set; ones changed in the clock app aren't seen")
+        },
+        "stoptimer" to act { a ->
+            val now = System.currentTimeMillis()
+            val label = a.strOrNull("label")?.trim()?.takeIf { it.isNotEmpty() }
+            val all = a.boolOr("all", false)
+            val list = mine(ctx)
+            val hit = when {
+                all -> list
+                label != null -> list.filter { jav.dcm.SearchText.matches(it.label, label) }
+                else -> listOfNotNull(list.filter { it.endsAt <= now }.maxByOrNull { it.endsAt } ?: list.minByOrNull { it.endsAt })
+            }
+            val ringing = hit.filter { it.endsAt <= now }
+            val running = hit.filter { it.endsAt > now }
+            if (ringing.isNotEmpty() || hit.isEmpty()) ctx.openActivity(Intent(AlarmClock.ACTION_DISMISS_TIMER), "-a ${AlarmClock.ACTION_DISMISS_TIMER}", "Stop the timer")
+            save(ctx, list - ringing.toSet())
+            if (running.isNotEmpty()) {
+                ctx.openActivity(Intent(AlarmClock.ACTION_SHOW_TIMERS), "-a ${AlarmClock.ACTION_SHOW_TIMERS}", "Show the timers")
+                result("stopped" to ringing.map { info(it, now) }, "stillRunning" to running.map { info(it, now) },
+                    "note" to "Android doesn't let other apps cancel a running timer: the clock app's timers are open on the phone, cancel it there")
+            } else result("stopped" to ringing.map { info(it, now) }.ifEmpty { null }, "note" to "a ringing timer was stopped".takeIf { hit.isEmpty() })
+        },
+    )
+}

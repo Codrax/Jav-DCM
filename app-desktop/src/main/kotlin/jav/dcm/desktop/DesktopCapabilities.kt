@@ -7,6 +7,10 @@ import jav.dcm.FilesystemCapability
 import jav.dcm.DownloadInfo
 import jav.dcm.DownloadListener
 import jav.dcm.DownloadsCapability
+import jav.dcm.Lengths
+import jav.dcm.OwnTimersCapability
+import jav.dcm.StopwatchCapability
+import jav.dcm.TimerRing
 import jav.dcm.b64
 import jav.dcm.boolOr
 import jav.dcm.intOr
@@ -337,6 +341,9 @@ fun desktopCapabilities(): List<Capability> = listOf(
     },
     desktopFiles,
     DownloadsCapability(desktopFiles::resolveInHome, listener = DesktopDownloadNotes, partDir = downloadParts()),
+    // Timers and a stopwatch of Jav's own (owner: "start timer/stopwatch too"; a PC has no clock app to hand them to).
+    OwnTimersCapability(DesktopTimerRing),
+    StopwatchCapability(),
     usageCapability(),
     object : Capability("screenshot", "Screenshot", "Capture the screen") {
         override fun unavailableReason() = when {
@@ -819,4 +826,29 @@ private suspend fun launchByName(name: String): JsonObject {
     }
     val close = entries.filter { e -> want.split(' ').any { it.length >= 3 && e.name.lowercase().contains(it.take(3)) } }.map { it.name }.distinct().take(5)
     throw ActionException("no app called \"$name\" on this computer" + if (close.isNotEmpty()) " (similar: ${close.joinToString()})" else "")
+}
+
+/** A PC timer ringing: a notification that stays (critical) and the freedesktop alarm sound three times; Windows: a balloon + beeps. */
+private object DesktopTimerRing : TimerRing {
+    override fun ring(label: String, lengthSec: Long) {
+        val title = if (label.isBlank()) "Timer done" else "Timer done: $label"
+        val text = "${Lengths.text(lengthSec * 1000)} are up"
+        Thread {
+            runCatching {
+                if (isWindows) {
+                    val esc = { s: String -> s.replace("'", "''") }
+                    ProcessBuilder("powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; \$n=New-Object System.Windows.Forms.NotifyIcon; " +
+                        "\$n.Icon=[System.Drawing.SystemIcons]::Information; \$n.Visible=\$true; \$n.ShowBalloonTip(10000,'${esc(title)}','${esc(text)}',[System.Windows.Forms.ToolTipIcon]::Info); " +
+                        "1..3 | % { [console]::beep(880,300); Start-Sleep -Milliseconds 300 }; Start-Sleep 8; \$n.Dispose()").start().waitFor()
+                    return@runCatching
+                }
+                if (has("notify-send")) ProcessBuilder("notify-send", "-u", "critical", "-a", "Jav", "-i", "alarm-symbolic", title, text)
+                    .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+                val sound = listOf("/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga", "/usr/share/sounds/freedesktop/stereo/complete.oga").firstOrNull { File(it).exists() }
+                val player = listOf("pw-play", "paplay").firstOrNull(::has)
+                if (sound != null && player != null) repeat(3) { ProcessBuilder(player, sound).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() }
+                else if (has("canberra-gtk-play")) ProcessBuilder("canberra-gtk-play", "-i", "alarm-clock-elapsed").start().waitFor()
+            }
+        }.apply { isDaemon = true }.start()
+    }
 }

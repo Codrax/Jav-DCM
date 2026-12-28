@@ -84,6 +84,21 @@ private const val CHANNEL_REQUESTS = "dcm_requests"
 private const val CHANNEL_NOTIFY = "dcm_notify"
 private const val CHANNEL_BACKGROUND = "dcm_background"
 
+/** The stopwatch, visible while it runs or holds a time: a notification with a running clock (Android's chronometer). */
+private class PhoneStopwatchNote(private val ctx: Context) : jav.dcm.StopwatchListener {
+    override fun changed(running: Boolean, elapsedMs: Long, startedAtMs: Long) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        if (!running && elapsedMs == 0L) { nm.cancel(NOTE_STOPWATCH); return }
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_BACKGROUND, "Background task", NotificationManager.IMPORTANCE_LOW))
+        val b = NotificationCompat.Builder(ctx, CHANNEL_BACKGROUND).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(if (running) "Stopwatch" else "Stopwatch stopped").setOnlyAlertOnce(true).setOngoing(running)
+        if (running) b.setUsesChronometer(true).setShowWhen(true).setWhen(startedAtMs)
+        else b.setContentText(jav.dcm.Lengths.clock(elapsedMs)).setShowWhen(false)
+        runCatching { nm.notify(NOTE_STOPWATCH, b.build()) }
+    }
+}
+private const val NOTE_STOPWATCH = 7741
+
 /** Download progress (owner: the notification category "Background task"). */
 private class PhoneDownloadNotes(private val ctx: Context) : jav.dcm.DownloadListener {
     private val lastAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -370,6 +385,13 @@ fun androidCapabilities(ctx: Context): List<Capability> {
             override fun actionUnavailable(verb: String) = PhoneAlarms.unavailable(ctx, verb)
             override val actions = PhoneAlarms.actions(ctx)
         },
+        // Timers in the clock app and Jav's own stopwatch (owner: "start timer/stopwatch too"): Alarms.kt PhoneTimers, ClockTools.kt.
+        object : AndroidCapability(ctx, "timer", "Timers", "Start timers in the clock app, see how long is left, stop them") {
+            override fun extraReason(): String? = PhoneTimers.unavailable(ctx, "settimer")
+            override fun actionUnavailable(verb: String) = PhoneTimers.unavailable(ctx, verb)
+            override val actions = PhoneTimers.actions(ctx)
+        },
+        jav.dcm.StopwatchCapability(listener = PhoneStopwatchNote(ctx)),
         // Tasks.org (owner: its own permission, like Shizuku's): android.createtask / viewtasks / edittask.
         object : AndroidCapability(ctx, "android", "Tasks (Tasks.org)", "Create, view and edit your Tasks.org tasks", enabledByDefault = false,
             permissions = listOf(TasksOrg.READ, TasksOrg.WRITE)) {

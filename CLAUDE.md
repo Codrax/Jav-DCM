@@ -196,3 +196,9 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   day put in repeat counts as the date. The AlarmClock intents have no date: a date more than a day away is kept (prefs "later")
   and put in the clock app the day before by `AlarmLater` (receiver; AlarmManager.setWindow 23 h → 3 h before, no exact-alarm
   permission; rescheduled on boot / update / every start). Past = refused.
+- **Timers and the stopwatch** (owner, 2026-12-28: "start timer/stopwatch too"): capability `timer` — phone: the clock app
+  (`PhoneTimers` in Alarms.kt: SET_TIMER + SKIP_UI; Samsung Clock has no stopwatch or timer-cancel API for other apps, only
+  DISMISS_TIMER for a ringing one, so stoptimer on a running timer opens SHOW_TIMERS and says so; viewtimers = what Jav set,
+  prefs "dcm_alarms" "timers"); PC: `OwnTimersCapability` (core ClockTools.kt) with `DesktopTimerRing` (notify-send critical
+  + alarm-clock-elapsed ×3). `StopwatchCapability` (core, Jav's own, one per device) on both; the phone's notification shows a
+  running chronometer (`PhoneStopwatchNote`). Lengths ("10 minutes", "1h30m", bare number = minutes) in `Lengths`. ClockToolsTest.
