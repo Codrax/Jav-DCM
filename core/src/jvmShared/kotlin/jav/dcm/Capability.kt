@@ -35,6 +35,12 @@ abstract class Capability(
     /** Null if usable right now, otherwise why not ("needs Shizuku", "permission not granted", "not on Wayland"…). */
     open fun unavailableReason(): String? = null
 
+    /**
+     * Null if [verb] works here, else why not (owner: alarms, "each enabled / grayed out if supported": the clock app
+     * may take new alarms but not dismiss them). Such an action isn't announced and is refused.
+     */
+    open fun actionUnavailable(verb: String): String? = null
+
     /** Called when the owner turns it on (Android asks for runtime permissions here). */
     open fun onEnabled() {}
 }
@@ -54,6 +60,8 @@ data class CapabilityInfo(
     val level: String = "on",
     /** Every action ("filesystem.delete") → its level; [actions] leaves out the "off" ones. */
     val actionLevels: Map<String, String> = emptyMap(),
+    /** Actions this device can't do ("alarm.deletealarm" → why); left out of [actions], shown greyed out. */
+    val unavailableActions: Map<String, String> = emptyMap(),
 )
 
 /** An "ask" action waiting for the owner's OK (a popup on the device). */
@@ -76,6 +84,11 @@ data class ConfirmRequest(val action: String, val args: kotlinx.serialization.js
             "process.kill" -> "End process ${a.s("pid")}?"
             "process.end" -> "End ${a.s("name")} (every process of it)?"
             "launch.close" -> "Close ${a.s("name")}?"
+            "alarm.deletealarm" -> when {
+                a.s("all") == "true" -> "Delete every alarm?"
+                a.s("time") != null -> "Delete the alarm at ${a.s("time")}" + (a.s("label")?.let { " ($it)" } ?: "") + "?"
+                else -> "Delete the alarm \"${a.s("label")}\"?"
+            }
             "process.run", "terminal.run" -> "Run this command?\n${a.s("command")}"
             "services.control" -> "${a.s("action")?.replaceFirstChar { it.uppercase() } ?: "Change"} the service ${a.s("name")}?"
             "packages.install", "packages.remove", "packages.upgrade" -> "${action.substringAfter('.').replaceFirstChar { it.uppercase() }} ${a.s("name") ?: a.list("names").joinToString()}?"

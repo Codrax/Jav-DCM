@@ -60,7 +60,7 @@ abstract class AndroidCapability(
 private val shizukuOn get() = ShizukuShell.ready()
 
 /** Opens an activity from the background: Shizuku `am start`, else directly with "display over other apps", else a tap-to-open notification. */
-private suspend fun Context.openActivity(intent: Intent, amArgs: String, label: String): Map<String, Any?> {
+internal suspend fun Context.openActivity(intent: Intent, amArgs: String, label: String): Map<String, Any?> {
     if (DcmHolder.shizukuEnabled(this) && shizukuOn) {
         shizuku("am start --user current $amArgs")
         return mapOf("opened" to true, "via" to "shizuku")
@@ -362,6 +362,13 @@ fun androidCapabilities(ctx: Context): List<Capability> {
         object : AndroidCapability(ctx, "calendar", "Calendar", "View, add, change and delete your calendar events", enabledByDefault = false,
             permissions = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) {
             override val actions = PhoneCalendar.actions(ctx)
+        },
+        // Alarms (owner: view, create, edit, delete (Ask), each greyed out where the clock app can't): Alarms.kt.
+        object : AndroidCapability(ctx, "alarm", "Alarms", "See the next alarm, set, change and delete alarms in the clock app") {
+            override fun extraReason(): String? =
+                if (!PhoneAlarms.canCreate(ctx) && !PhoneAlarms.canDismiss(ctx)) "no clock app here takes alarms from other apps" else null
+            override fun actionUnavailable(verb: String) = PhoneAlarms.unavailable(ctx, verb)
+            override val actions = PhoneAlarms.actions(ctx)
         },
         // Tasks.org (owner: its own permission, like Shizuku's): android.createtask / viewtasks / edittask.
         object : AndroidCapability(ctx, "android", "Tasks (Tasks.org)", "Create, view and edit your Tasks.org tasks", enabledByDefault = false,

@@ -104,10 +104,12 @@ class DcmEngine(
         val reason = reasonFor(c)
         val cfg = _config.value
         val levels = c.actions.keys.associate { "${c.id}.$it" to cfg.actionLevel(c, it, ask = canAsk) }
+        val missing = c.actions.keys.mapNotNull { v -> runCatching { c.actionUnavailable(v) }.getOrElse { it.message }?.let { "${c.id}.$v" to it } }.toMap()
         // Disabled actions aren't announced (owner: "they will not be visible if not toggled"): the brain never sees them.
-        CapabilityInfo(c.id, c.title, c.description, levels.filterValues { it != Levels.OFF }.keys.sorted(),
+        // Nor are the ones this device can't do.
+        CapabilityInfo(c.id, c.title, c.description, levels.filter { (k, v) -> v != Levels.OFF && k !in missing }.keys.sorted(),
             enabled = cfg.isEnabled(c, canAsk), available = reason == null, reason = reason, admin = c.requiresElevation,
-            level = cfg.level(c, canAsk), actionLevels = levels.toSortedMap())
+            level = cfg.level(c, canAsk), actionLevels = levels.toSortedMap(), unavailableActions = missing.toSortedMap())
     }
 
     /** What the device announces: enabled and usable right now. */
@@ -319,6 +321,7 @@ class DcmEngine(
         if (!_config.value.isEnabled(cap, canAsk)) throw ActionException("capability \"$capId\" is turned off on this device")
         reasonFor(cap)?.let { throw ActionException("capability \"$capId\" is unavailable: $it") }
         val fn = cap.actions[verb] ?: throw ActionException("\"$capId\" has no action \"$verb\" (has: ${cap.actions.keys.joinToString()})")
+        runCatching { cap.actionUnavailable(verb) }.getOrNull()?.let { throw ActionException("\"$action\" isn't possible on this device: $it") }
         when (_config.value.actionLevel(cap, verb, ask = canAsk)) {
             Levels.OFF -> throw ActionException("\"$action\" is disabled on this device")
             Levels.ASK -> if (confirm == null && askThroughClient) {

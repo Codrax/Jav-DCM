@@ -112,6 +112,8 @@ object Levels {
         "services.control" to ASK, "packages.install" to ASK, "packages.remove" to ASK, "packages.upgrade" to ASK,
         "android-install" to OFF, "android-install.apk" to OFF,
         "poweroff" to ASK, "reboot" to ASK,
+        // Alarms (owner: "delete alarms (ask)").
+        "alarm.deletealarm" to ASK,
     )
 }
 

@@ -179,3 +179,11 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   Android's SMS provider.
 - Android `location` capability (owner, 2026-12-27, for places nearby): `location.get` → lat, lon, accuracy_m, age_s (a fresh fix in
   10 s, else the last known). email.delete / message.delete are OFF in Levels.DEFAULTS (owner: "no by default").
+- **Alarms** (owner, 2026-12-28: "like Bixby, Google Assistant … on Samsung clock, google clock or that stock clock app"; view,
+  edit, delete (ask), create, "each enabled / grayed out if supported"): capability `alarm` (Alarms.kt, `PhoneAlarms`, on by
+  default). Android's AlarmClock intents are the only way open to other apps: Samsung Clock's alarm provider is
+  signature|privileged (Shizuku's shell is refused too), its command provider needs Samsung's permission, and AppFunctions
+  (`EXECUTE_APP_FUNCTIONS`) is internal|privileged. So createalarm = SET_ALARM with SKIP_UI, deletealarm = DISMISS_ALARM by
+  time / label / all (Ask), editalarm = both, viewalarms = `AlarmManager.nextAlarmClock` + what Jav set (prefs "dcm_alarms";
+  may be stale). Started through `openActivity`. Per-action availability: `Capability.actionUnavailable(verb)` →
+  `CapabilityInfo.unavailableActions` (not announced, refused, greyed out in Javy).
