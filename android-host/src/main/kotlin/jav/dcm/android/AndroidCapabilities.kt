@@ -247,6 +247,10 @@ fun androidCapabilities(ctx: Context): List<Capability> {
                     }
                     result("level" to audio.getStreamVolume(s) * 100 / max, "muted" to audio.isStreamMute(s))
                 },
+                // Like / shuffle / repeat (owner: "if available, like on android, the media playing notification may offer these").
+                "like" to act { _ -> result(*MediaInfo.like(ctx).toList().toTypedArray()) },
+                "shuffle" to act { a -> result(*MediaInfo.shuffle(ctx, a.strOrNull("on")?.lowercase()?.ifBlank { null } ?: "toggle").toList().toTypedArray()) },
+                "repeat" to act { a -> result(*MediaInfo.repeat(ctx, a.strOrNull("mode")?.ifBlank { null } ?: "all").toList().toTypedArray()) },
                 // What's playing: every media session (needs notification access, see MediaListener).
                 "info" to act { _ ->
                     val players = MediaInfo.players(ctx)

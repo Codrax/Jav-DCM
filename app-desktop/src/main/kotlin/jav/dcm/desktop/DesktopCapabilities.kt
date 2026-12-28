@@ -264,6 +264,10 @@ fun desktopCapabilities(): List<Capability> = listOf(
     },
     object : Capability("media", "Media & volume", "Play/pause/next/previous and the system volume") {
         override fun unavailableReason() = if (!isWindows && !has("playerctl") && !has("wpctl")) "needs playerctl / wpctl" else null
+        override fun actionUnavailable(verb: String) = when (verb) {
+            "shuffle", "repeat" -> if (isWindows || !has("playerctl")) "needs playerctl (MPRIS)" else null
+            else -> null
+        }
         override val actions = mapOf(
             "key" to act { a ->
                 val key = a.str("key")
@@ -295,6 +299,19 @@ fun desktopCapabilities(): List<Capability> = listOf(
                     result("level" to now.substringAfter("Volume: ").substringBefore(' ').toDoubleOrNull()?.let { (it * 100).toInt() },
                         "muted" to now.contains("MUTED"))
                 }
+            },
+            // Shuffle / repeat through MPRIS (playerctl); "like" has no MPRIS call, so it isn't offered here.
+            "shuffle" to act { a ->
+                if (isWindows || !has("playerctl")) throw ActionException("shuffle needs playerctl (MPRIS)")
+                val v = when (a.strOrNull("on")?.lowercase()) { "true", "on" -> "On"; "false", "off" -> "Off"; else -> "Toggle" }
+                execOk("playerctl", "shuffle", v)
+                result("shuffle" to exec(listOf("playerctl", "shuffle"), 5_000).stdout.trim().ifBlank { v })
+            },
+            "repeat" to act { a ->
+                if (isWindows || !has("playerctl")) throw ActionException("repeat needs playerctl (MPRIS)")
+                val v = when (a.strOrNull("mode")?.lowercase()) { "off", "none", "false" -> "None"; "one", "track", "song", "this" -> "Track"; else -> "Playlist" }
+                execOk("playerctl", "loop", v)
+                result("repeat" to exec(listOf("playerctl", "loop"), 5_000).stdout.trim().ifBlank { v })
             },
             // What's playing (MPRIS players on Linux, the system media controls on Windows).
             "info" to act { _ -> mediaInfo() },

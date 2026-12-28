@@ -202,3 +202,8 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   prefs "dcm_alarms" "timers"); PC: `OwnTimersCapability` (core ClockTools.kt) with `DesktopTimerRing` (notify-send critical
   + alarm-clock-elapsed ×3). `StopwatchCapability` (core, Jav's own, one per device) on both; the phone's notification shows a
   running chronometer (`PhoneStopwatchNote`). Lengths ("10 minutes", "1h30m", bare number = minutes) in `Lengths`. ClockToolsTest.
+- **Like / shuffle / repeat** (owner, 2026-12-28: "if available, like on android, the media playing notification may offer these"):
+  `media.like` / `media.shuffle {on}` / `media.repeat {mode}`. Android (`MediaInfo` in MediaListener.kt): the playing session's own
+  custom actions matched by name (Spotify's Like / Shuffle / Repeat, YouTube Music's thumbs), else a heart / thumbs rating or
+  MediaSessionCompat's SET_SHUFFLE_MODE / SET_REPEAT_MODE commands. PC: playerctl shuffle / loop (MPRIS has no like, so no
+  `like` there); without playerctl they're unavailable actions.
