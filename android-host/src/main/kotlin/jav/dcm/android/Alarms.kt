@@ -159,11 +159,16 @@ object PhoneAlarms {
     fun actions(ctx: Context) = mapOf(
         "viewalarms" to act { _ ->
             val next = ctx.getSystemService(AlarmManager::class.java)?.nextAlarmClock
+            val now = java.time.ZonedDateTime.now()
             val at = next?.let { Instant.ofEpochMilli(it.triggerTime).atZone(ZoneId.systemDefault()) }
             val fromApp = next?.showIntent?.creatorPackage
+            // When each rings and how long until then (owner: "tell me in how many hours it will ring").
+            fun ring(t: java.time.ZonedDateTime) = mapOf("rings" to jav.dcm.AlarmTimes.whenText(now, t),
+                "in" to jav.dcm.AlarmTimes.inWords(java.time.Duration.between(now, t).toMillis()))
             result(
-                "next" to at?.let { mapOf("at" to it.format(DateTimeFormatter.ofPattern("EEEE d MMMM, HH:mm", Locale.ENGLISH)), "app" to appName(ctx, fromApp)) },
-                "setByJav" to mine(ctx).map { s -> mapOf("time" to hhmm(s.hour, s.minute), "label" to s.label.ifBlank { null }, "repeats" to daysText(s.days)) },
+                "next" to at?.let { mapOf("time" to it.format(DateTimeFormatter.ofPattern("HH:mm")), "app" to appName(ctx, fromApp)) + ring(it) },
+                "setByJav" to mine(ctx).map { s -> s to jav.dcm.AlarmTimes.nextRing(now, s.hour, s.minute, s.days) }.sortedBy { it.second }
+                    .map { (s, t) -> mapOf("time" to hhmm(s.hour, s.minute), "label" to s.label.ifBlank { null }, "repeats" to daysText(s.days)) + ring(t) },
                 "note" to "Android lets other apps see only the next alarm; alarms set in the clock app by hand aren't listed here. " +
                     "setByJav may be out of date if they were changed in the clock app.",
                 "clockApp" to appName(ctx, handler(ctx, AlarmClock.ACTION_SET_ALARM)),
@@ -175,7 +180,10 @@ object PhoneAlarms {
             val days = parseDays(a)
             val r = set(ctx, h, m, label, days, a.strOrNull("vibrate")?.trim()?.lowercase()?.toBooleanStrictOrNull())
             saveMine(ctx, mine(ctx).filterNot { it.hour == h && it.minute == m && it.label.equals(label, true) } + Set(h, m, label, days))
+            val now = java.time.ZonedDateTime.now()
+            val t = jav.dcm.AlarmTimes.nextRing(now, h, m, days)
             result("set" to hhmm(h, m), "label" to label.ifBlank { null }, "repeats" to daysText(days),
+                "rings" to jav.dcm.AlarmTimes.whenText(now, t), "in" to jav.dcm.AlarmTimes.inWords(java.time.Duration.between(now, t).toMillis()),
                 "clockApp" to appName(ctx, handler(ctx, AlarmClock.ACTION_SET_ALARM)), "note" to r["via"].takeIf { r["opened"] == false })
         },
         "deletealarm" to act { a ->
@@ -201,7 +209,10 @@ object PhoneAlarms {
             forget(ctx, old?.first, old?.second, oldLabel, all = false)
             set(ctx, h, m, label, days, null)
             saveMine(ctx, mine(ctx) + Set(h, m, label, days))
-            result("was" to (old?.let { hhmm(it.first, it.second) } ?: oldLabel), "now" to hhmm(h, m), "label" to label.ifBlank { null }, "repeats" to daysText(days))
+            val now = java.time.ZonedDateTime.now()
+            val t = jav.dcm.AlarmTimes.nextRing(now, h, m, days)
+            result("was" to (old?.let { hhmm(it.first, it.second) } ?: oldLabel), "now" to hhmm(h, m), "label" to label.ifBlank { null }, "repeats" to daysText(days),
+                "rings" to jav.dcm.AlarmTimes.whenText(now, t), "in" to jav.dcm.AlarmTimes.inWords(java.time.Duration.between(now, t).toMillis()))
         },
     )
 }

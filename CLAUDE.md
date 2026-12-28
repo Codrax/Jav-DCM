@@ -187,3 +187,5 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   time / label / all (Ask), editalarm = both, viewalarms = `AlarmManager.nextAlarmClock` + what Jav set (prefs "dcm_alarms";
   may be stale). Started through `openActivity`. Per-action availability: `Capability.actionUnavailable(verb)` →
   `CapabilityInfo.unavailableActions` (not announced, refused, greyed out in Javy).
+  Each alarm's ring time and "in 2 hours 20 minutes" (owner) come from `AlarmTimes` (core jvmShared: nextRing with repeat days,
+  inWords, whenText; AlarmTimesTest) in viewalarms, createalarm and editalarm.

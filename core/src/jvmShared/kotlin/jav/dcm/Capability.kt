@@ -84,10 +84,14 @@ data class ConfirmRequest(val action: String, val args: kotlinx.serialization.js
             "process.kill" -> "End process ${a.s("pid")}?"
             "process.end" -> "End ${a.s("name")} (every process of it)?"
             "launch.close" -> "Close ${a.s("name")}?"
-            "alarm.deletealarm" -> when {
-                a.s("all") == "true" -> "Delete every alarm?"
-                a.s("time") != null -> "Delete the alarm at ${a.s("time")}" + (a.s("label")?.let { " ($it)" } ?: "") + "?"
-                else -> "Delete the alarm \"${a.s("label")}\"?"
+            "alarm.deletealarm" -> {
+                // The brain sends every key: empty = not given.
+                val time = a.s("time")?.takeIf { it.isNotBlank() }; val label = a.s("label")?.takeIf { it.isNotBlank() }
+                when {
+                    a.s("all") == "true" -> "Delete every alarm?"
+                    time != null -> "Delete the alarm at $time" + (label?.let { " ($it)" } ?: "") + "?"
+                    else -> "Delete the alarm \"$label\"?"
+                }
             }
             "process.run", "terminal.run" -> "Run this command?\n${a.s("command")}"
             "services.control" -> "${a.s("action")?.replaceFirstChar { it.uppercase() } ?: "Change"} the service ${a.s("name")}?"
