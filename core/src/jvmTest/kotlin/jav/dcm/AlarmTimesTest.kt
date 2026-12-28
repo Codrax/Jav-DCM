@@ -32,4 +32,24 @@ class AlarmTimesTest {
         assertEquals("1 day 3 hours", AlarmTimes.inWords((27 * 60 + 10) * 60_000L))
         assertEquals("less than a minute", AlarmTimes.inWords(0))
     }
+
+    @Test fun dates() {
+        fun d(t: String) = AlarmTimes.parseDate(now, t).toString()
+        assertEquals("2026-12-28", d("today"))
+        assertEquals("2026-12-29", d("tomorrow"))
+        assertEquals("2026-12-30", d("the day after tomorrow"))
+        // Today is a Monday: "on Monday" is next week's, never a repeat.
+        assertEquals("2027-01-04", d("on Monday"))
+        assertEquals("2027-01-01", d("friday"))
+        assertEquals("2027-01-01", d("next Friday"))
+        assertEquals("2027-01-03", d("3 January"))
+        assertEquals("2027-01-03", d("January 3rd"))
+        assertEquals("2026-12-31", d("the 31st of December"))
+        assertEquals("2027-03-05", d("2027-03-05"))
+        assertEquals("2027-01-03", d("3.1"))
+        assertEquals("2027-02-14", d("14/2/2027"))
+        assertEquals("2027-01-05", d("the 5th"))
+        assertEquals("2027-01-07", d("in 10 days"))
+        for (t in listOf("every monday", "weekdays", "soon", "31 february")) kotlin.test.assertFailsWith<IllegalArgumentException>(t) { AlarmTimes.parseDate(now, t) }
+    }
 }

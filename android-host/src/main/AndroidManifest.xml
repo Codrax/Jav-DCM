@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- Alarms through the clock app's AlarmClock intents (a normal permission: no prompt). -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- Tasks.org's API (android.createtask / viewtasks / edittask) -->
     <uses-permission android:name="org.tasks.permission.READ_TASKS" />
@@ -35,6 +36,14 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application>
+        <!-- Alarms for a later day: put into the clock app the day before (the AlarmClock intents have no date). -->
+        <receiver android:name="jav.dcm.android.AlarmLater" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Only so the owner can grant notification access: media.info reads the active media sessions. -->
         <service
             android:name="jav.dcm.android.MediaListener"

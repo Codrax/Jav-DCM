@@ -10,6 +10,7 @@ import jav.dcm.act
 import jav.dcm.boolOr
 import jav.dcm.result
 import jav.dcm.strOrNull
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -46,6 +47,56 @@ object PhoneAlarms {
     // ---------------------------------------------------------------- what Jav set
 
     private data class Set(val hour: Int, val minute: Int, val label: String, val days: List<Int>)
+
+    // ---------------------------------------------------------------- alarms for a later day
+
+    /**
+     * An alarm for a day more than 24 h away. The clock apps' SET_ALARM has no date (it rings the next time that hour comes),
+     * so Jav keeps it (prefs "later") and puts it in the clock app during the day before it rings (`AlarmLater`, an
+     * inexact AlarmManager window from 23 h to 3 h before).
+     */
+    private data class Later(val at: Long, val hour: Int, val minute: Int, val label: String, val vibrate: Boolean?)
+
+    private fun later(ctx: Context): List<Later> = runCatching {
+        (json.parseToJsonElement(prefs(ctx).getString("later", "[]")!!) as JsonArray).map { e ->
+            val o = e as JsonObject
+            Later(o["at"]!!.jsonPrimitive.content.toLong(), o["hour"]!!.jsonPrimitive.content.toInt(), o["minute"]!!.jsonPrimitive.content.toInt(),
+                o["label"]?.jsonPrimitive?.content.orEmpty(), o["vibrate"]?.jsonPrimitive?.content?.toBooleanStrictOrNull())
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveLater(ctx: Context, list: List<Later>) {
+        val arr = JsonArray(list.sortedBy { it.at }.map { l -> JsonObject(mapOf("at" to JsonPrimitive(l.at), "hour" to JsonPrimitive(l.hour),
+            "minute" to JsonPrimitive(l.minute), "label" to JsonPrimitive(l.label), "vibrate" to JsonPrimitive(l.vibrate?.toString() ?: ""))) })
+        prefs(ctx).edit().putString("later", arr.toString()).apply()
+        scheduleLater(ctx)
+    }
+
+    private const val LATER_WINDOW_START = 23 * 3_600_000L
+    private const val LATER_WINDOW_LENGTH = 20 * 3_600_000L
+
+    /** The AlarmManager window for the soonest kept alarm (none = cancelled). Also after a reboot (alarms are cleared then). */
+    fun scheduleLater(ctx: Context) {
+        val am = ctx.getSystemService(AlarmManager::class.java) ?: return
+        val pi = android.app.PendingIntent.getBroadcast(ctx, 7731, Intent(ctx, AlarmLater::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val next = later(ctx).minByOrNull { it.at }
+        if (next == null) { am.cancel(pi); return }
+        val start = maxOf(System.currentTimeMillis() + 1_000, next.at - LATER_WINDOW_START)
+        am.setWindow(AlarmManager.RTC_WAKEUP, start, minOf(LATER_WINDOW_LENGTH, maxOf(60_000L, next.at - 3_600_000L - start)), pi)
+    }
+
+    /** Puts every kept alarm due within 24 h into the clock app; ones already past are dropped. */
+    suspend fun catchUp(ctx: Context) {
+        val now = System.currentTimeMillis()
+        val all = later(ctx)
+        val (due, rest) = all.partition { it.at - now < 24 * 3_600_000L }
+        for (l in due) if (l.at > now) runCatching {
+            set(ctx, l.hour, l.minute, l.label, emptyList(), l.vibrate)
+            saveMine(ctx, mine(ctx).filterNot { it.hour == l.hour && it.minute == l.minute && it.label.equals(l.label, true) } + Set(l.hour, l.minute, l.label, emptyList()))
+        }
+        if (due.isNotEmpty() || all.isNotEmpty()) saveLater(ctx, rest)
+    }
 
     private fun mine(ctx: Context): List<Set> = runCatching {
         (json.parseToJsonElement(prefs(ctx).getString("set", "[]")!!) as JsonArray).map { e ->
@@ -85,23 +136,45 @@ object PhoneAlarms {
 
     private val DAY_NAMES = listOf("sun", "mon", "tue", "wed", "thu", "fri", "sat")
 
-    /** "mon, wed", ["monday","friday"], "weekdays", "weekends", "every day" → java.util.Calendar days (Sunday = 1). */
-    fun parseDays(a: JsonObject): List<Int> {
-        val raw = when (val d = a["days"]) {
-            null -> return emptyList()
-            is JsonArray -> d.map { it.jsonPrimitive.content }
-            else -> d.jsonPrimitive.content.split(',', ';', ' ', '/').filter { it.isNotBlank() }
-        }.map { it.trim().lowercase(Locale.ROOT) }
+    /** The repeat text as given (`repeat`; `days` read the same), or "" (= rings once, owner: no repeats unless asked). */
+    private fun repeatText(a: JsonObject): String = when (val d = a["repeat"] ?: a["days"]) {
+        null -> ""
+        is JsonArray -> d.joinToString(", ") { it.jsonPrimitive.content }
+        else -> d.jsonPrimitive.content
+    }.trim()
+
+    /** "mon, wed", "every monday and friday", "weekdays", "weekends", "every day" → java.util.Calendar days (Sunday = 1). */
+    fun parseDays(text: String): List<Int> {
+        val raw = text.lowercase(Locale.ROOT).replace("every day", "daily").split(',', ';', ' ', '/')
+            .map { it.trim() }.filter { it.isNotBlank() && it !in setOf("every", "each", "on", "and", "&", "repeat", "repeats", "repeating") }
         val out = sortedSetOf<Int>()
         for (w in raw) when {
-            w in setOf("weekdays", "workdays") -> out += 2..6
+            w in setOf("weekdays", "workdays", "weekday", "workday") -> out += 2..6
             w in setOf("weekends", "weekend") -> out += listOf(1, 7)
-            w in setOf("daily", "everyday", "every", "day", "all") -> out += 1..7
+            w in setOf("daily", "everyday", "all") -> out += 1..7
             w.length >= 3 && DAY_NAMES.indexOf(w.take(3)) >= 0 -> out += DAY_NAMES.indexOf(w.take(3)) + 1
-            w.isEmpty() || w in setOf("none", "once") -> {}
-            else -> throw ActionException("day \"$w\" isn't a weekday (mon … sun, weekdays, weekends)")
+            w in setOf("none", "once", "no", "never") -> {}
+            else -> throw ActionException("repeat \"$text\" isn't a set of weekdays (mon … sun, weekdays, weekends, every day)")
         }
         return out.toList()
+    }
+
+    /**
+     * The day and the repeats an alarm was asked for (owner: "unless I ask them to repeat … they should not"; "I can also
+     * specify the date"; "for repeating alarms specifying the date does not make sense"). A day put in `repeat` ("today",
+     * "tomorrow", "3 january": the model mixes them up) counts as the date.
+     */
+    private fun dateAndDays(a: JsonObject, dateKey: String, now: java.time.ZonedDateTime): Pair<java.time.LocalDate?, List<Int>?> {
+        var rep = repeatText(a)
+        var dateText = a.strOrNull(dateKey)?.trim().orEmpty()
+        if (rep.isNotEmpty() && dateText.isEmpty() && !rep.lowercase().let { it.startsWith("every") || it.startsWith("each") || it.endsWith("s") } &&
+            Regex("""\d|today|tonight|tomorrow""", RegexOption.IGNORE_CASE).containsMatchIn(rep) && jav.dcm.AlarmTimes.isDate(rep)) { dateText = rep; rep = "" }
+        val days = if (rep.isEmpty()) null else parseDays(rep)
+        val date = dateText.takeIf { it.isNotEmpty() && it.lowercase() !in setOf("none", "next") }?.let { t ->
+            runCatching { jav.dcm.AlarmTimes.parseDate(now, t) }.getOrElse { throw ActionException(it.message ?: "bad date") }
+        }
+        if (date != null && !days.isNullOrEmpty()) throw ActionException("a repeating alarm has no date: give either the date or the repeat days")
+        return date to days
     }
 
     private fun hhmm(h: Int, m: Int) = "%02d:%02d".format(h, m)
@@ -146,6 +219,34 @@ object PhoneAlarms {
         return ctx.openActivity(i, am, "Delete an alarm")
     }
 
+    private fun vibrateArg(a: JsonObject): Boolean? = when (a.strOrNull("vibrate")?.trim()?.lowercase()) {
+        "true", "yes", "on" -> true
+        "false", "no", "off" -> false
+        else -> null
+    }
+
+    /**
+     * Sets the alarm: on [date] (once), or the next time [h]:[m] comes (once or on [days]). A date more than a day away is kept
+     * and put in the clock app the day before (`Later`); one that is already past is refused.
+     */
+    private suspend fun place(ctx: Context, now: java.time.ZonedDateTime, h: Int, m: Int, label: String, days: List<Int>,
+                              date: java.time.LocalDate?, vibrate: Boolean?): Map<String, Any?> {
+        val next = jav.dcm.AlarmTimes.nextRing(now, h, m, days)
+        val ring = date?.atTime(h, m)?.atZone(now.zone) ?: next
+        if (!ring.isAfter(now)) throw ActionException("${jav.dcm.AlarmTimes.whenText(now, ring)} is already past")
+        val info = mapOf("set" to hhmm(h, m), "label" to label.ifBlank { null }, "repeats" to daysText(days),
+            "rings" to jav.dcm.AlarmTimes.whenText(now, ring), "in" to jav.dcm.AlarmTimes.inWords(java.time.Duration.between(now, ring).toMillis()),
+            "clockApp" to appName(ctx, handler(ctx, AlarmClock.ACTION_SET_ALARM)))
+        if (date != null && ring.isAfter(next)) {
+            saveLater(ctx, later(ctx).filterNot { it.at == ring.toInstant().toEpochMilli() && it.label.equals(label, true) } +
+                Later(ring.toInstant().toEpochMilli(), h, m, label, vibrate))
+            return info + ("note" to "kept by Jav: it goes into the clock app the day before")
+        }
+        val r = set(ctx, h, m, label, days, vibrate)
+        saveMine(ctx, mine(ctx).filterNot { it.hour == h && it.minute == m && it.label.equals(label, true) } + Set(h, m, label, days))
+        return info + ("note" to r["via"].takeIf { r["opened"] == false })
+    }
+
     // ---------------------------------------------------------------- actions
 
     /** Why [verb] can't run on this phone, or null. */
@@ -156,7 +257,9 @@ object PhoneAlarms {
         else -> null
     }
 
-    fun actions(ctx: Context) = mapOf(
+    fun actions(ctx: Context) = run { scheduleLater(ctx) }.let { actionMap(ctx) }
+
+    private fun actionMap(ctx: Context) = mapOf(
         "viewalarms" to act { _ ->
             val next = ctx.getSystemService(AlarmManager::class.java)?.nextAlarmClock
             val now = java.time.ZonedDateTime.now()
@@ -169,7 +272,9 @@ object PhoneAlarms {
                 "next" to at?.let { mapOf("time" to it.format(DateTimeFormatter.ofPattern("HH:mm")), "app" to appName(ctx, fromApp)) + ring(it) },
                 "setByJav" to mine(ctx).map { s -> s to jav.dcm.AlarmTimes.nextRing(now, s.hour, s.minute, s.days) }.sortedBy { it.second }
                     .map { (s, t) -> mapOf("time" to hhmm(s.hour, s.minute), "label" to s.label.ifBlank { null }, "repeats" to daysText(s.days)) + ring(t) },
-                "note" to "Android lets other apps see only the next alarm; alarms set in the clock app by hand aren't listed here. " +
+                "later" to later(ctx).map { l -> val t = Instant.ofEpochMilli(l.at).atZone(ZoneId.systemDefault())
+                    mapOf("time" to hhmm(l.hour, l.minute), "label" to l.label.ifBlank { null }, "repeats" to "once") + ring(t) },
+                "note" to "Android lets other apps see only the next alarm; `later` are alarms for a later day, put in the clock app the day before; alarms set in the clock app by hand aren't listed here. " +
                     "setByJav may be out of date if they were changed in the clock app.",
                 "clockApp" to appName(ctx, handler(ctx, AlarmClock.ACTION_SET_ALARM)),
             )
@@ -177,42 +282,61 @@ object PhoneAlarms {
         "createalarm" to act { a ->
             val (h, m) = parseTime(a.strOrNull("time") ?: throw ActionException("missing argument \"time\" (like 07:30)"))
             val label = a.strOrNull("label")?.trim().orEmpty()
-            val days = parseDays(a)
-            val r = set(ctx, h, m, label, days, a.strOrNull("vibrate")?.trim()?.lowercase()?.toBooleanStrictOrNull())
-            saveMine(ctx, mine(ctx).filterNot { it.hour == h && it.minute == m && it.label.equals(label, true) } + Set(h, m, label, days))
             val now = java.time.ZonedDateTime.now()
-            val t = jav.dcm.AlarmTimes.nextRing(now, h, m, days)
-            result("set" to hhmm(h, m), "label" to label.ifBlank { null }, "repeats" to daysText(days),
-                "rings" to jav.dcm.AlarmTimes.whenText(now, t), "in" to jav.dcm.AlarmTimes.inWords(java.time.Duration.between(now, t).toMillis()),
-                "clockApp" to appName(ctx, handler(ctx, AlarmClock.ACTION_SET_ALARM)), "note" to r["via"].takeIf { r["opened"] == false })
+            val (date, d) = dateAndDays(a, "date", now)
+            val days = d.orEmpty()
+            val vibrate = vibrateArg(a)
+            result(*place(ctx, now, h, m, label, days, date, vibrate).toList().toTypedArray())
         },
         "deletealarm" to act { a ->
             val all = a.boolOr("all", false)
             val t = a.strOrNull("time")?.takeIf { it.isNotBlank() }?.let(::parseTime)
             val label = a.strOrNull("label")?.trim()?.takeIf { it.isNotEmpty() }
-            val r = dismiss(ctx, t?.first, t?.second, label, all)
+            if (!all && t == null && label == null) throw ActionException("say which alarm: its time, its label, or all: true")
+            fun hits(hh: Int, mm: Int, l: String) = (t == null || (hh == t.first && mm == t.second)) && (label == null || l.equals(label, true))
+            val kept = later(ctx)
+            val laterHits = if (all) kept else kept.filter { hits(it.hour, it.minute, it.label) }
+            if (laterHits.isNotEmpty()) saveLater(ctx, kept - laterHits.toSet())
+            // Only kept for a later day (not in the clock app yet): nothing to dismiss there.
+            val inClock = all || mine(ctx).any { hits(it.hour, it.minute, it.label) } || laterHits.isEmpty()
+            val r = if (inClock) dismiss(ctx, t?.first, t?.second, label, all) else emptyMap()
             forget(ctx, t?.first, t?.second, label, all)
             result("deleted" to when { all -> "every alarm"; t != null -> hhmm(t.first, t.second); else -> label }, "via" to r["via"],
-                "note" to "the clock app may ask on screen which alarm, when several match")
+                "note" to "the clock app may ask on screen which alarm, when several match".takeIf { inClock })
         },
         "editalarm" to act { a ->
             val old = a.strOrNull("time")?.takeIf { it.isNotBlank() }?.let(::parseTime)
             val oldLabel = a.strOrNull("label")?.trim()?.takeIf { it.isNotEmpty() }
             if (old == null && oldLabel == null) throw ActionException("say which alarm to change: its time or its label")
-            val known = mine(ctx).firstOrNull { s -> (old == null || (s.hour == old.first && s.minute == old.second)) && (oldLabel == null || s.label.equals(oldLabel, true)) }
-            val (h, m) = a.strOrNull("newTime")?.takeIf { it.isNotBlank() }?.let(::parseTime) ?: old ?: known?.let { it.hour to it.minute }
+            fun hits(hh: Int, mm: Int, l: String) = (old == null || (hh == old.first && mm == old.second)) && (oldLabel == null || l.equals(oldLabel, true))
+            val known = mine(ctx).firstOrNull { hits(it.hour, it.minute, it.label) }
+            val keptOld = later(ctx).firstOrNull { hits(it.hour, it.minute, it.label) }
+            val (h, m) = a.strOrNull("newTime")?.takeIf { it.isNotBlank() }?.let(::parseTime) ?: old
+                ?: known?.let { it.hour to it.minute } ?: keptOld?.let { it.hour to it.minute }
                 ?: throw ActionException("missing \"newTime\": the alarm's current time isn't known")
-            val label = a.strOrNull("newLabel")?.trim() ?: oldLabel ?: known?.label.orEmpty()
-            // An empty `days` (the brain sends every key) keeps the repeats; "once" clears them.
-            val days = if (a["days"] is JsonArray || !a.strOrNull("days").isNullOrBlank()) parseDays(a) else known?.days.orEmpty()
-            dismiss(ctx, old?.first, old?.second, if (old == null) oldLabel else null, all = false)
-            forget(ctx, old?.first, old?.second, oldLabel, all = false)
-            set(ctx, h, m, label, days, null)
-            saveMine(ctx, mine(ctx) + Set(h, m, label, days))
+            val label = a.strOrNull("newLabel")?.trim()?.takeIf { it.isNotEmpty() } ?: oldLabel ?: known?.label ?: keptOld?.label.orEmpty()
             val now = java.time.ZonedDateTime.now()
-            val t = jav.dcm.AlarmTimes.nextRing(now, h, m, days)
-            result("was" to (old?.let { hhmm(it.first, it.second) } ?: oldLabel), "now" to hhmm(h, m), "label" to label.ifBlank { null }, "repeats" to daysText(days),
-                "rings" to jav.dcm.AlarmTimes.whenText(now, t), "in" to jav.dcm.AlarmTimes.inWords(java.time.Duration.between(now, t).toMillis()))
+            val (date0, d) = dateAndDays(a, "newDate", now)
+            // No new repeat given keeps the old one's ("once" clears them); no new date keeps a kept alarm's day.
+            val days = d ?: known?.days.orEmpty()
+            val date = date0 ?: if (d == null && keptOld != null) Instant.ofEpochMilli(keptOld.at).atZone(ZoneId.systemDefault()).toLocalDate() else null
+            if (keptOld != null) saveLater(ctx, later(ctx) - keptOld)
+            if (keptOld == null || known != null) dismiss(ctx, old?.first, old?.second, if (old == null) oldLabel else null, all = false)
+            forget(ctx, old?.first, old?.second, oldLabel, all = false)
+            result(*(place(ctx, now, h, m, label, days, date, keptOld?.vibrate) +
+                ("was" to (old?.let { hhmm(it.first, it.second) } ?: oldLabel))).toList().toTypedArray())
         },
     )
+}
+
+/** Puts the alarms Jav kept for a later day into the clock app once they're within a day (PhoneAlarms.catchUp); a reboot reschedules. */
+class AlarmLater : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val app = ctx.applicationContext
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) { PhoneAlarms.scheduleLater(app); return }
+        val done = goAsync()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try { PhoneAlarms.catchUp(app) } finally { done.finish() }
+        }
+    }
 }

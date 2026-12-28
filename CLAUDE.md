@@ -189,3 +189,10 @@ java -cp "$(./gradlew -q :app-desktop:printClasspath | tail -1)" jav.dcm.desktop
   `CapabilityInfo.unavailableActions` (not announced, refused, greyed out in Javy).
   Each alarm's ring time and "in 2 hours 20 minutes" (owner) come from `AlarmTimes` (core jvmShared: nextRing with repeat days,
   inWords, whenText; AlarmTimesTest) in viewalarms, createalarm and editalarm.
+  Dates and repeats (owner: "unless I ask them to repeat every Mon/Tue/Thu, they should not … if I don't specify the date, make it
+  the next time that hour happens … I can also specify the date … for repeating alarms specifying the date does not make sense"):
+  `date` (once; `AlarmTimes.parseDate`: today, tomorrow, monday = the next one after today, 3 january, 2027-01-03, 3.1, the 5th, in
+  3 days) and `repeat` (was `days`, still read; the model put "today" / "Monday" in days and got a weekly alarm); both = refused; a
+  day put in repeat counts as the date. The AlarmClock intents have no date: a date more than a day away is kept (prefs "later")
+  and put in the clock app the day before by `AlarmLater` (receiver; AlarmManager.setWindow 23 h → 3 h before, no exact-alarm
+  permission; rescheduled on boot / update / every start). Past = refused.
